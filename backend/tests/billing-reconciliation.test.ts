@@ -7,7 +7,7 @@ const candidate = {
   external_reference: 'LAIXIA-CONTRACT-42', payer_email: 'owner@example.test',
   auto_recurring: { transaction_amount: 150, currency_id: 'ARS', frequency: 1, frequency_type: 'months' },
 };
-const input = { contractId: 42, expectedEmail: 'owner@example.test', expectedAmount: '150.00', candidates: [candidate], complete: true };
+const input = { contractId: 42, expectedAmount: '150.00', candidates: [candidate], complete: true };
 
 test('recupera una sola suscripción pendiente con referencia y condiciones idénticas', () => {
   assert.deepEqual(reconcilePendingCheckout(input), { result: 'RECOVERED', externalId: 'sub-123', checkoutUrl: candidate.init_point });
@@ -19,9 +19,8 @@ test('no autoriza un nuevo intento si la búsqueda es incompleta, vacía o dupli
   assert.deepEqual(reconcilePendingCheckout({ ...input, candidates: [candidate, candidate] }), { result: 'REVIEW', reason: 'MULTIPLE' });
 });
 
-test('rechaza pagos, frecuencia o titular que no coinciden', () => {
+test('rechaza pagos, frecuencia o estado que no coinciden', () => {
   for (const changed of [
-    { ...candidate, payer_email: 'otro@example.test' },
     { ...candidate, auto_recurring: { ...candidate.auto_recurring, transaction_amount: 151 } },
     { ...candidate, auto_recurring: { ...candidate.auto_recurring, currency_id: 'USD' } },
     { ...candidate, auto_recurring: { ...candidate.auto_recurring, frequency: 12 } },
@@ -29,10 +28,15 @@ test('rechaza pagos, frecuencia o titular que no coinciden', () => {
   ]) assert.deepEqual(reconcilePendingCheckout({ ...input, candidates: [changed] }), { result: 'REVIEW', reason: 'MISMATCH' });
 });
 
-test('no recupera si falta la referencia de un candidato o la identidad del pagador', () => {
+test('no recupera si falta la referencia de un candidato o el contrato no es válido', () => {
   assert.deepEqual(reconcilePendingCheckout({ ...input, candidates: [candidate, { id: 'otro' }] }), { result: 'REVIEW', reason: 'INCOMPLETE' });
   assert.deepEqual(reconcilePendingCheckout({ ...input, candidates: [candidate, null] }), { result: 'REVIEW', reason: 'INCOMPLETE' });
-  assert.deepEqual(reconcilePendingCheckout({ ...input, candidates: [{ ...candidate, payer_email: undefined }] }), { result: 'REVIEW', reason: 'MISMATCH' });
-  assert.deepEqual(reconcilePendingCheckout({ ...input, expectedEmail: ' ', candidates: [{ ...candidate, payer_email: ' ' }] }), { result: 'REVIEW', reason: 'MISMATCH' });
   assert.deepEqual(reconcilePendingCheckout({ ...input, contractId: 0 }), { result: 'REVIEW', reason: 'MISMATCH' });
+});
+
+test('vincula por referencia y condiciones aunque el email de Mercado Pago sea distinto o no venga', () => {
+  for (const payer_email of ['otra-cuenta@example.test', undefined, '']) {
+    assert.deepEqual(reconcilePendingCheckout({ ...input, candidates: [{ ...candidate, payer_email }] }), { result: 'RECOVERED', externalId: candidate.id, checkoutUrl: candidate.init_point });
+  }
+  assert.deepEqual(reconcilePendingCheckout({ ...input, candidates: [{ ...candidate, external_reference: 'LAIXIA-CONTRACT-43', payer_email: candidate.payer_email }] }), { result: 'REVIEW', reason: 'NOT_FOUND' });
 });

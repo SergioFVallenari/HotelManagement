@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { inspectPendingCheckout, type PendingCheckoutForInspection } from '../src/modules/billing/providers/billingCheckoutInspection.js';
 import { inspectMercadoPagoSubscriptions } from '../src/modules/billing/providers/mercadoPagoSearch.js';
 
-const contract: PendingCheckoutForInspection = { id: 42, ownerId: 7, status: 'PENDING', provider: 'MERCADOPAGO', providerSubscriptionId: null, checkoutUrl: null, amount: '150.00', currency: 'ARS', intervalMonths: 1, payerEmail: 'owner@example.test' };
+const contract: PendingCheckoutForInspection = { id: 42, ownerId: 7, status: 'PENDING', provider: 'MERCADOPAGO', providerSubscriptionId: null, checkoutUrl: null, amount: '150.00', currency: 'ARS', intervalMonths: 1 };
 const candidate = { id: 'sub-123', status: 'pending', init_point: 'https://www.mercadopago.com.ar/subscriptions/checkout?id=123', external_reference: 'LAIXIA-CONTRACT-42', payer_email: 'owner@example.test', auto_recurring: { transaction_amount: 150, currency_id: 'ARS', frequency: 1, frequency_type: 'months' } };
 
 test('un candidato coherente solo queda para revisión, sin devolver URL ni modificar el contrato', async () => {
@@ -18,15 +18,17 @@ test('no consulta al proveedor si el contrato no es elegible o no pertenece al t
   }
 });
 
-test('una búsqueda parcial, vacía o sin email no recupera el contrato', async () => {
-  for (const [candidates, complete, reason] of [[[candidate], false, 'INCOMPLETE'], [[], true, 'NOT_FOUND'], [[{ ...candidate, payer_email: undefined }], true, 'MISMATCH']] as const) {
+test('una búsqueda parcial o vacía no recupera el contrato', async () => {
+  for (const [candidates, complete, reason] of [[[candidate], false, 'INCOMPLETE'], [[], true, 'NOT_FOUND']] as const) {
     assert.deepEqual(await inspectPendingCheckout(7, { findPending: async () => contract, search: async () => ({ candidates: [...candidates], complete }) }), { result: 'REVIEW', reason });
   }
 });
 
-test('los contratos antiguos sin email congelado requieren revisión sin consultar al proveedor', async () => {
-  const result = await inspectPendingCheckout(7, { findPending: async () => ({ ...contract, payerEmail: null }), search: async () => { throw new Error('Consulta inesperada'); } });
-  assert.deepEqual(result, { result: 'REVIEW', reason: 'INCOMPLETE' });
+test('la inspección admite email distinto o ausente y mantiene la revisión manual', async () => {
+  for (const payer_email of ['otra-cuenta@example.test', undefined]) {
+    const result = await inspectPendingCheckout(7, { findPending: async () => contract, search: async () => ({ candidates: [{ ...candidate, payer_email }], complete: true }) });
+    assert.deepEqual(result, { result: 'REVIEW', reason: 'POSSIBLE_MATCH' });
+  }
 });
 
 test('encuentra una coincidencia en otra página sin recuperar ni activar el contrato', async () => {

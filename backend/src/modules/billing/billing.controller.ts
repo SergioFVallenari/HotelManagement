@@ -8,7 +8,7 @@ import { TRIAL_LIMITS } from './billing.entitlements.js';
 import { unscoped } from '../../lib/tenant.js';
 import { beginTestCheckout } from './billing.checkout.js';
 import { env } from '../../config/env.js';
-import { testCheckoutAvailable } from './billing.checkoutAvailability.js';
+import { testCheckoutUnavailableReason } from './billing.checkoutAvailability.js';
 
 export async function getSubscription(req: Request, res: Response): Promise<void> {
   const coverage = await prisma.ownerBillingCoverage.findUnique({
@@ -48,6 +48,7 @@ export async function getCoverage(req: Request, res: Response): Promise<void> {
   ])) : [[], []];
   const roomCounts = new Map(rooms.map((row) => [row.companyId, row._count._all]));
   const userCounts = new Map(users.map((row) => [row.companyId, row._count._all]));
+  const checkoutUnavailableReason = testCheckoutUnavailableReason(env.billingMpTest, env.appEnv, env.frontendUrl);
   res.json({ data: {
     ...effective,
     trialStartedAt: account.trialStartedAt,
@@ -56,7 +57,9 @@ export async function getCoverage(req: Request, res: Response): Promise<void> {
     maximumRoomsPerHotel: account.status === 'GRANDFATHERED' ? null : TRIAL_LIMITS.MAX_ROOMS,
     maximumUsersPerHotel: account.status === 'GRANDFATHERED' ? null : TRIAL_LIMITS.MAX_USERS,
     paidAccessTesting: env.billingPaidAccessTesting,
-    testCheckout: testCheckoutAvailable(env.billingMpTest) ? { available: true, monthlyPrice: env.billingMpTest.monthlyPrice, currency: 'ARS' } : { available: false, monthlyPrice: null, currency: null },
+    testCheckout: checkoutUnavailableReason === null
+      ? { available: true, monthlyPrice: env.billingMpTest.monthlyPrice, currency: 'ARS', unavailableReason: null }
+      : { available: false, monthlyPrice: null, currency: null, unavailableReason: checkoutUnavailableReason },
     hotels: account.hotels.map((hotel) => ({ id: hotel.companyId, name: hotel.company.name, covered: hotel.covered, activeRooms: roomCounts.get(hotel.companyId) ?? 0, activeUsers: userCounts.get(hotel.companyId) ?? 0 })),
   } });
 }
@@ -80,7 +83,7 @@ export async function updateCoverage(req: Request, res: Response): Promise<void>
 }
 
 export async function checkout(req: Request, res: Response): Promise<void> {
-  const { payerEmail } = checkoutSchema.parse(req.body);
-  const result = await beginTestCheckout(req.user!.id, payerEmail);
+  checkoutSchema.parse(req.body ?? {});
+  const result = await beginTestCheckout(req.user!.id);
   res.status(201).json({ data: result });
 }

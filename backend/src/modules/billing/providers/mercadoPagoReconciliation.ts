@@ -7,13 +7,12 @@ export type CheckoutReconciliation =
 
 export function reconcilePendingCheckout(input: {
   contractId: number;
-  expectedEmail: string;
   expectedAmount: string;
   candidates: unknown[];
   complete: boolean;
 }): CheckoutReconciliation {
   if (!input.complete) return { result: 'REVIEW', reason: 'INCOMPLETE' };
-  if (!Number.isSafeInteger(input.contractId) || input.contractId <= 0 || !input.expectedEmail.trim()) return { result: 'REVIEW', reason: 'MISMATCH' };
+  if (!Number.isSafeInteger(input.contractId) || input.contractId <= 0) return { result: 'REVIEW', reason: 'MISMATCH' };
   if (input.candidates.some((candidate) => !candidate || typeof candidate !== 'object' || Array.isArray(candidate) || typeof (candidate as Record<string, unknown>).external_reference !== 'string')) {
     return { result: 'REVIEW', reason: 'INCOMPLETE' };
   }
@@ -23,7 +22,7 @@ export function reconcilePendingCheckout(input: {
   if (matches.length !== 1) return { result: 'REVIEW', reason: 'MULTIPLE' };
   const candidate = matches[0] as Record<string, unknown>;
   const recurring = candidate.auto_recurring;
-  if (!recurring || typeof recurring !== 'object' || Array.isArray(recurring) || typeof candidate.payer_email !== 'string' || candidate.payer_email.trim().toLowerCase() !== input.expectedEmail.trim().toLowerCase()) {
+  if (!recurring || typeof recurring !== 'object' || Array.isArray(recurring)) {
     return { result: 'REVIEW', reason: 'MISMATCH' };
   }
   const terms = recurring as Record<string, unknown>;
