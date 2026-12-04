@@ -73,17 +73,13 @@ test('confirmación de Supabase crea propietario, hotel y trial compartido', { s
   }
 });
 
-test('límite experimental de usuarios en PostgreSQL', { skip: !url }, async () => {
+test('límite permanente de usuarios en PostgreSQL', { skip: !url }, async () => {
   const connection = new URL(url!);
   assert.equal(connection.username, 'postgres.sowbuvdeampxsbpgtgvo', 'La conexión no apunta al proyecto de testing');
   const client = new pg.Client({ connectionString: url, ssl: { rejectUnauthorized: false } });
   await client.connect();
   try {
     await client.query('BEGIN');
-    const migration = readFileSync('prisma/migrations/20261113140000_user_limit_observer/migration.sql', 'utf8')
-      .replace(/^BEGIN;\s*/, '').replace(/\s*COMMIT;\s*$/, '');
-    await client.query(migration);
-    await client.query('UPDATE public."BillingLimitControl" SET "userLimitEnabled" = true WHERE id = 1');
     const roles = await client.query('SELECT id, role FROM public."UserType" WHERE role IN ($1, $2)', ['OWNER', 'RECEPCIONISTA']);
     const ownerType = roles.rows.find((row) => row.role === 'OWNER');
     const employeeType = roles.rows.find((row) => row.role === 'RECEPCIONISTA');

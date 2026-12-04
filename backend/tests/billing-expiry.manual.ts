@@ -7,7 +7,6 @@ async function main(): Promise<void> {
   const database = new URL(process.env.DATABASE_URL!);
   if (database.username !== 'postgres.sowbuvdeampxsbpgtgvo' || new URL(process.env.SUPABASE_URL!).hostname !== 'sowbuvdeampxsbpgtgvo.supabase.co') throw new Error('Destino de testing inválido');
   process.env.BILLING_ENFORCEMENT_TESTING = 'true';
-  process.env.BILLING_LIMITS_TESTING = 'false';
   process.env.GEMINI_API_KEY = 'prueba-local';
   process.env.INSTAGRAM_MESSAGING_ENABLED = 'true';
   process.env.INBOX_AI_ENABLED = 'true';
