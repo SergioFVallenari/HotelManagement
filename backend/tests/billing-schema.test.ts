@@ -2,9 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkoutSchema, updateCoverageSchema } from '../src/modules/billing/billing.schema.js';
 
-test('el checkout no pide datos y no permite elegir el titular ni el precio desde el cliente', () => {
-  assert.deepEqual(checkoutSchema.parse({}), {});
-  for (const body of [{ payerEmail: 'buyer@example.test' }, { ownerId: 2 }, { amount: 1 }, { companyId: 2 }]) {
+test('el checkout pide el email de la cuenta compradora y no permite elegir propietario ni precio', () => {
+  assert.deepEqual(checkoutSchema.parse({ payerEmail: ' comprador@example.test ' }), { payerEmail: 'comprador@example.test' });
+  for (const body of [{}, { payerEmail: '' }, { payerEmail: 'invalido' }, { payerEmail: 'comprador@example.test', ownerId: 2 }, { payerEmail: 'comprador@example.test', amount: 1 }, { payerEmail: 'comprador@example.test', companyId: 2 }]) {
     assert.equal(checkoutSchema.safeParse(body).success, false);
   }
 });

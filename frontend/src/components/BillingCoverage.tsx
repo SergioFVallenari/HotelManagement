@@ -27,6 +27,7 @@ export function BillingCoverage() {
   const [checkoutConfirm, setCheckoutConfirm] = useState(false);
   const [checkoutBusy, setCheckoutBusy] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [payerEmail, setPayerEmail] = useState('');
   const coverage = data?.data;
   const selected = selection ?? coverage?.hotels.filter((hotel) => hotel.covered).map((hotel) => hotel.id) ?? [];
 
@@ -51,7 +52,7 @@ export function BillingCoverage() {
     setCheckoutBusy(true);
     setCheckoutError(null);
     try {
-      const result = await api<{ data: { checkoutUrl: string } }>('/billing/checkout', { method: 'POST', body: {} });
+      const result = await api<{ data: { checkoutUrl: string } }>('/billing/checkout', { method: 'POST', body: { payerEmail: payerEmail.trim() } });
       const url = new URL(result.data.checkoutUrl);
       if (url.protocol !== 'https:' || url.username || url.password || (url.hostname !== 'mercadopago.com.ar' && !url.hostname.endsWith('.mercadopago.com.ar'))) throw new Error('La dirección de pago no es válida.');
       window.location.assign(url.toString());
@@ -115,10 +116,21 @@ export function BillingCoverage() {
         ? <p>Este flujo cobra <strong>{money(Number(coverage.testCheckout.monthlyPrice))} de prueba por mes</strong>, no el precio comercial de {money(15000)}. Usá exclusivamente cuentas y medios de pago de prueba; no es una contratación para clientes.</p>
         : <div className="alert alert-warning" role="status">{coverage.testCheckout?.unavailableReason ?? 'El checkout de suscripciones no está configurado en el backend. Revisá la configuración de Mercado Pago del entorno.'}</div>}
       {coverage.status === 'TRIALING' && <p className="text-secondary">Podrás probarlo cuando finalice el período gratuito.</p>}
-      <p className="text-secondary">En Mercado Pago podrás elegir tu medio de pago o cargar una tarjeta para autorizar la suscripción.</p>
-      <button type="button" className="btn btn-outline-warning" disabled={!coverage.testCheckout?.available || coverage.status !== 'EXPIRED' || checkoutBusy} onClick={() => { setCheckoutError(null); setCheckoutConfirm(true); }}>Ir a Mercado Pago</button>
+      <p className="text-secondary">La tarjeta y el medio de pago los elegís directamente en Mercado Pago.</p>
+      <form onSubmit={(event) => { event.preventDefault(); setCheckoutError(null); setCheckoutConfirm(true); }}>
+        <fieldset disabled={!coverage.testCheckout?.available || coverage.status !== 'EXPIRED' || checkoutBusy}>
+          <legend className="visually-hidden">Email para el pago de la suscripción</legend>
+          <div className="mb-3">
+            <label htmlFor="billing-payer-email" className="form-label">Email para el pago</label>
+            <input id="billing-payer-email" name="payerEmail" type="email" inputMode="email" autoComplete="off" className="form-control" value={payerEmail} maxLength={254} required aria-describedby="billing-payer-email-help billing-payer-email-testing" placeholder="Ingresá tu email de contacto" onChange={(event) => { setPayerEmail(event.target.value); setCheckoutError(null); }} />
+            <div id="billing-payer-email-help" className="form-text">Ingresá tu email de contacto. No necesitás tener una cuenta de Mercado Pago y puede ser distinto al email que usás para ingresar a LAIXIA.</div>
+            <div id="billing-payer-email-testing" className="form-text"><strong>Solo para testing:</strong> en este checkout de prueba usá el email de la cuenta compradora creada en Mercado Pago Developers y continuá allí con esa misma cuenta, distinta de la vendedora.</div>
+          </div>
+          <button type="submit" className="btn btn-outline-warning" disabled={!payerEmail.trim()}>Continuar en Mercado Pago</button>
+        </fieldset>
+      </form>
     </div></section>
     <ConfirmDialog open={confirm} title="Cambiar hotel cubierto" message="El hotel que deje de estar cubierto conservará sus datos, pero no podrá realizar operaciones." confirmLabel="Guardar cobertura" busy={saving} error={saveError} onCancel={() => setConfirm(false)} onConfirm={() => { void save(); }} />
-    <ConfirmDialog open={checkoutConfirm} title="Continuar con el checkout de prueba" message={`Se abrirá Mercado Pago para una suscripción de prueba de ${money(Number(coverage.testCheckout?.monthlyPrice))} por mes. Usá exclusivamente cuentas y medios de pago de prueba. La confirmación no activa automáticamente el acceso.`} confirmLabel="Continuar" busy={checkoutBusy} error={checkoutError} onCancel={() => setCheckoutConfirm(false)} onConfirm={() => { void startCheckout(); }} />
+    <ConfirmDialog open={checkoutConfirm} title="Continuar con el checkout de prueba" message={`Vas a continuar con ${payerEmail.trim()} en Mercado Pago para una suscripción de prueba de ${money(Number(coverage.testCheckout?.monthlyPrice))} por mes. Usá exclusivamente cuentas y medios de pago de prueba. La confirmación no activa automáticamente el acceso.`} confirmLabel="Ir a Mercado Pago" busy={checkoutBusy} error={checkoutError} onCancel={() => setCheckoutConfirm(false)} onConfirm={() => { void startCheckout(); }} />
   </div>;
 }

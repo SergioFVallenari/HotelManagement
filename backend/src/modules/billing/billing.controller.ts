@@ -83,7 +83,7 @@ export async function updateCoverage(req: Request, res: Response): Promise<void>
 }
 
 export async function checkout(req: Request, res: Response): Promise<void> {
-  checkoutSchema.parse(req.body ?? {});
-  const result = await beginTestCheckout(req.user!.id);
+  const { payerEmail } = checkoutSchema.parse(req.body);
+  const result = await beginTestCheckout(req.user!.id, payerEmail);
   res.status(201).json({ data: result });
 }

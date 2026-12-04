@@ -4,7 +4,7 @@ import { BillingProviderOutcomeUnknown, BillingProviderRejected, createMercadoPa
 import type { CreateBillingSubscriptionInput } from '../src/modules/billing/providers/billingProvider.js';
 
 const input: CreateBillingSubscriptionInput = {
-  accountId: 1, contractId: 3, payerEmail: 'owner@example.test', amount: '150.00', currency: 'ARS',
+  accountId: 1, contractId: 3, payerEmail: 'comprador@example.test', amount: '150.00', currency: 'ARS',
   returnUrl: 'https://testing.example.test/settings?tab=suscripcion', idempotencyKey: 'test',
 };
 
@@ -16,6 +16,7 @@ test('checkout de prueba envía una suscripción pendiente y valida el enlace', 
     assert.equal(options?.redirect, 'error');
     assert.equal((options?.headers as Record<string, string>).Authorization, 'Bearer token-prueba');
     assert.equal(JSON.parse(options?.body as string).status, 'pending');
+    assert.equal(JSON.parse(options?.body as string).payer_email, 'comprador@example.test');
     return new Response(JSON.stringify({ id: 'sub-123', status: 'pending', init_point: 'https://www.mercadopago.com.ar/subscriptions/checkout?id=123' }));
   };
   const result = await createMercadoPagoPendingSubscription(input, { enabled: true, environment: 'testing', accessToken: 'token-prueba', transport });
