@@ -1,5 +1,6 @@
 import type { CreateBillingSubscriptionInput } from './billingProvider.js';
 import { buildMercadoPagoPendingSubscription, parseMercadoPagoCheckoutResponse } from './mercadoPagoCheckout.js';
+import { checkoutRejectionMessage, checkoutRejectionReason, type CheckoutRejectionReason } from './mercadoPagoCheckoutError.js';
 
 export class BillingProviderOutcomeUnknown extends Error {
   constructor() {
@@ -9,8 +10,8 @@ export class BillingProviderOutcomeUnknown extends Error {
 }
 
 export class BillingProviderRejected extends Error {
-  constructor(readonly status: number) {
-    super(`Mercado Pago rechazó la solicitud de suscripción (${status})`);
+  constructor(readonly status: number, readonly reason: CheckoutRejectionReason = 'REQUEST') {
+    super(checkoutRejectionMessage(status, reason));
     this.name = 'BillingProviderRejected';
   }
 }
@@ -44,7 +45,9 @@ export async function createMercadoPagoPendingSubscription(
   }
   if (!response.ok) {
     if (response.status >= 500 || response.status === 408 || response.status === 409 || response.status === 429) throw new BillingProviderOutcomeUnknown();
-    throw new BillingProviderRejected(response.status);
+    let payload: unknown;
+    try { payload = await response.json(); } catch {}
+    throw new BillingProviderRejected(response.status, checkoutRejectionReason(response.status, payload));
   }
   let payload: unknown;
   try { payload = await response.json(); } catch { throw new BillingProviderOutcomeUnknown(); }

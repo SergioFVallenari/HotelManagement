@@ -314,7 +314,7 @@ const paths: Record<string, Json> = {
       summary: 'Iniciar checkout experimental de suscripción',
       description: `${ownerOnly} Solo habilitable en testing con credenciales y precio de prueba; no activa acceso. Temporalmente no admite contratar durante el trial. Usa el email registrado del usuario autenticado para crear la solicitud; el medio de pago se completa en Mercado Pago.`,
       requestBody: { ...jsonBody(js(checkoutSchema, 'input'), 'Sin datos adicionales; se identifica al titular por su sesión'), required: false },
-      responses: { '201': ok({ type: 'object', properties: { checkoutUrl: { type: 'string', format: 'uri' }, status: { type: 'string', const: 'PENDING' } } }), ...errors({ '409': 'El trial sigue activo o ya existe una solicitud en curso', '503': 'Checkout de prueba deshabilitado o pendiente de conciliación' }) },
+      responses: { '201': ok({ type: 'object', properties: { checkoutUrl: { type: 'string', format: 'uri' }, status: { type: 'string', const: 'PENDING' } } }), ...errors({ '409': 'El trial sigue activo o ya existe una solicitud en curso', '502': 'Mercado Pago rechazó la solicitud; el intento local se cerró sin crear un segundo intento', '503': 'Checkout de prueba deshabilitado o pendiente de conciliación' }) },
     }),
   },
   '/api/billing/coverage': {
