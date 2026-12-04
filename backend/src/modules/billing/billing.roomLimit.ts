@@ -1,6 +1,6 @@
 import type { prisma } from '../../config/prisma.js';
 import { AppError } from '../../lib/AppError.js';
-import { TRIAL_LIMITS } from './billing.entitlements.js';
+import { limitForSubscription, wouldExceedLimit } from './billing.limits.js';
 
 type BillingRoomTransaction = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 
@@ -13,5 +13,6 @@ export async function assertRoomCapacity(tx: BillingRoomTransaction, companyId: 
   if (!coverage) throw new AppError(503, 'BILLING_INCOMPLETE', 'No se pudo verificar la suscripción del alojamiento');
   if (coverage.account.status === 'GRANDFATHERED') return;
   const active = await tx.room.count({ where: { companyId, isActive: true } });
-  if (active >= TRIAL_LIMITS.MAX_ROOMS) throw new AppError(409, 'ROOM_LIMIT_REACHED', `Tu alojamiento alcanzó el límite de ${TRIAL_LIMITS.MAX_ROOMS} habitaciones activas.`);
+  const maximum = limitForSubscription('LAIXIA', 'MAX_ROOMS');
+  if (wouldExceedLimit(active, maximum, true)) throw new AppError(409, 'ROOM_LIMIT_REACHED', `Tu alojamiento alcanzó el límite de ${maximum} habitaciones activas.`);
 }

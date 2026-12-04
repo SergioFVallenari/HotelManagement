@@ -45,11 +45,6 @@ enum BillingSubscriptionStatus {
   EXPIRED
 }
 
-model BillingLimitControl {
-  id               Int     @id
-  userLimitEnabled Boolean @default(false)
-}
-
 model BillingAccount {
   id           Int                  @id @default(autoincrement())
   companyId    Int                  @unique

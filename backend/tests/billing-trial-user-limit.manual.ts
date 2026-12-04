@@ -10,8 +10,6 @@ async function main(): Promise<void> {
   await client.connect();
   try {
     await client.query('BEGIN');
-    const control = await client.query<{ userLimitEnabled: boolean }>(`SELECT "userLimitEnabled" FROM public."BillingLimitControl" WHERE id = 1`);
-    assert.equal(control.rows[0]?.userLimitEnabled, true);
     const roles = await client.query<{ id: number; role: string }>(`SELECT id, role FROM public."UserType" WHERE role IN ('OWNER', 'RECEPCIONISTA')`);
     const ownerType = roles.rows.find((row) => row.role === 'OWNER');
     const employeeType = roles.rows.find((row) => row.role === 'RECEPCIONISTA');

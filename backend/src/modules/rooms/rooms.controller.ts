@@ -2,7 +2,6 @@ import type { Request, Response } from 'express';
 import { Prisma } from '../../generated/prisma/client.js';
 import { prisma } from '../../config/prisma.js';
 import { AppError, badRequest, conflict, notFound } from '../../lib/AppError.js';
-import { env } from '../../config/env.js';
 import { assertRoomCapacity, lockCompanyForRoomLimit } from '../billing/billing.roomLimit.js';
 import type { Pagination } from '../../lib/pagination.js';
 import { paginationMeta, parseIdParam, parsePagination, parseBool } from '../../lib/pagination.js';
@@ -108,7 +107,7 @@ export async function createRoom(req: Request, res: Response): Promise<void> {
   });
   if (existing) throw conflict('DUPLICATE', `La habitación "${input.number}" ya existe`);
 
-  const room = env.billingLimitsTesting && input.isActive
+  const room = input.isActive
     ? await prisma.$transaction(async (tx) => {
         await lockCompanyForRoomLimit(tx, companyId);
         await assertRoomCapacity(tx, companyId);
@@ -132,7 +131,7 @@ export async function updateRoom(req: Request, res: Response): Promise<void> {
   }
 
   try {
-    const updated = env.billingLimitsTesting && input.isActive === true
+    const updated = input.isActive === true
       ? await prisma.$transaction(async (tx) => {
           await lockCompanyForRoomLimit(tx, req.user!.companyId);
           const current = await tx.room.findUnique({ where: { id } });

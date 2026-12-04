@@ -106,7 +106,6 @@ export const env = {
   frontendUrl,
   backendUrl,
   billingEnforcementTesting: appEnv !== 'production' && optional('BILLING_ENFORCEMENT_TESTING') === 'true',
-  billingLimitsTesting: appEnv !== 'production' && optional('BILLING_LIMITS_TESTING') === 'true',
   billingPaidAccessTesting: appEnv !== 'production' && optional('BILLING_PAID_ACCESS_TESTING') === 'true',
   instagramMessagingEnabled: optional('INSTAGRAM_MESSAGING_ENABLED') === 'true',
   inboxAiEnabled: optional('INBOX_AI_ENABLED') === 'true',

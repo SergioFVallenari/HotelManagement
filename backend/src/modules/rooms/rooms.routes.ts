@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { requireAuth, requireOwnerOrAdmin } from '../../middleware/auth.js';
+import { roomSubscriptionLimitGuard } from '../../middleware/subscriptionLimitGuard.js';
 import {
   availableRooms,
   createRoom,
@@ -16,8 +17,8 @@ router.use(requireAuth);
 router.get('/available', availableRooms);
 router.get('/', listRooms);
 router.get('/:id', getRoom);
-router.post('/', requireOwnerOrAdmin, createRoom);
-router.put('/:id', requireOwnerOrAdmin, updateRoom);
+router.post('/', requireOwnerOrAdmin, roomSubscriptionLimitGuard, createRoom);
+router.put('/:id', requireOwnerOrAdmin, roomSubscriptionLimitGuard, updateRoom);
 router.delete('/:id', requireOwnerOrAdmin, deleteRoom);
 
 export default router;
