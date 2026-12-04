@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { api } from '../api/client';
 import { useApi } from '../api/useApi';
+import { useBillingRefresh } from '../api/useBillingRefresh';
 import { dateTimeShort, money } from '../lib/format';
+import { billingPaymentMessage, type BillingPaymentState } from '../lib/billing';
 import { ConfirmDialog } from './ConfirmDialog';
 
 type Coverage = {
@@ -13,12 +15,13 @@ type Coverage = {
   maximumRoomsPerHotel: number | null;
   maximumUsersPerHotel: number | null;
   paidAccessTesting: boolean;
+  paymentState?: BillingPaymentState;
   testCheckout?: { available: boolean; monthlyPrice: string | null; currency: string | null; unavailableReason?: string | null };
   hotels: Array<{ id: number; name: string; covered: boolean; activeRooms: number; activeUsers: number }>;
 };
 
 export function BillingCoverage() {
-  const { data, error, loading, reload } = useApi<{ data: Coverage }>('/billing/coverage');
+  const { data, error, loading, reload, refresh } = useApi<{ data: Coverage }>('/billing/coverage');
   const [selection, setSelection] = useState<number[] | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -29,6 +32,9 @@ export function BillingCoverage() {
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [payerEmail, setPayerEmail] = useState('');
   const coverage = data?.data;
+  useBillingRefresh(coverage?.status === 'EXPIRED' ? coverage.paymentState?.status : undefined, refresh);
+  const paymentMessage = coverage?.status === 'EXPIRED' ? billingPaymentMessage(coverage.paymentState) : null;
+  const checkoutInProgress = coverage?.paymentState?.status === 'PENDING' || coverage?.paymentState?.status === 'REVIEW' || coverage?.paymentState?.status === 'CONFIRMED';
   const selected = selection ?? coverage?.hotels.filter((hotel) => hotel.covered).map((hotel) => hotel.id) ?? [];
 
   async function save() {
@@ -53,24 +59,44 @@ export function BillingCoverage() {
     setCheckoutError(null);
     try {
       const result = await api<{ data: { checkoutUrl: string } }>('/billing/checkout', { method: 'POST', body: { payerEmail: payerEmail.trim() } });
-      const url = new URL(result.data.checkoutUrl);
-      if (url.protocol !== 'https:' || url.username || url.password || (url.hostname !== 'mercadopago.com.ar' && !url.hostname.endsWith('.mercadopago.com.ar'))) throw new Error('La dirección de pago no es válida.');
-      window.location.assign(url.toString());
+      openCheckout(result.data.checkoutUrl);
     } catch (err) {
       setCheckoutError((err as Error).message);
       setCheckoutBusy(false);
     }
   }
 
+  function openCheckout(checkoutUrl: string) {
+    const url = new URL(checkoutUrl);
+    if (url.protocol !== 'https:' || url.username || url.password || (url.hostname !== 'mercadopago.com.ar' && !url.hostname.endsWith('.mercadopago.com.ar'))) throw new Error('La dirección de pago no es válida.');
+    window.location.assign(url.toString());
+  }
+
+  function resumeCheckout() {
+    if (!coverage?.paymentState?.checkoutUrl) return;
+    try { openCheckout(coverage.paymentState.checkoutUrl); } catch (err) { setCheckoutError((err as Error).message); }
+  }
+
   if (loading) return <p>Cargando suscripción…</p>;
-  if (error || !coverage) return <div className="alert alert-danger">{error ?? 'No se pudo cargar la suscripción.'} <button type="button" className="btn btn-sm btn-outline-danger" onClick={reload}>Reintentar</button></div>;
+  if (!coverage) return <div className="alert alert-danger">{error ?? 'No se pudo cargar la suscripción.'} <button type="button" className="btn btn-sm btn-outline-danger" onClick={reload}>Reintentar</button></div>;
 
   return <div className="d-grid gap-4">
+    {error && <div className="alert alert-warning" role="status">No pudimos actualizar el estado: {error} <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => { void refresh(); }}>Reintentar</button></div>}
     <section className="card shadow-sm" aria-labelledby="subscription-status-title"><div className="card-body p-4">
       <h2 id="subscription-status-title" className="h5">Tu suscripción</h2>
-      <p className="mb-1 fw-semibold">{coverage.status === 'GRANDFATHERED' ? 'Acceso anterior sin vencimiento' : coverage.status === 'EXPIRED' ? 'Tu prueba gratuita terminó' : coverage.status === 'ACTIVE' ? `Plan LAIXIA activo${coverage.paidAccessTesting ? ' · prueba interna' : ''}` : `Prueba gratuita · ${coverage.daysRemaining} días restantes`}</p>
+      <p className="mb-1 fw-semibold">{coverage.status === 'GRANDFATHERED' ? 'Acceso anterior sin vencimiento' : coverage.status === 'EXPIRED' ? paymentMessage ? 'Tu suscripción está en verificación' : 'Tu prueba gratuita terminó' : coverage.status === 'ACTIVE' ? `Plan LAIXIA activo${coverage.paidAccessTesting ? ' · prueba interna' : ''}` : `Prueba gratuita · ${coverage.daysRemaining} días restantes`}</p>
       {coverage.status === 'ACTIVE' && coverage.currentPeriodEnd && <p className="text-secondary mb-0">Período vigente hasta {dateTimeShort(coverage.currentPeriodEnd)}.</p>}
       {coverage.status !== 'ACTIVE' && coverage.status !== 'GRANDFATHERED' && coverage.trialEndsAt && <p className="text-secondary mb-0">El período de prueba finaliza el {dateTimeShort(coverage.trialEndsAt)}.</p>}
+      {paymentMessage && <div className="alert alert-info mt-3 mb-0" role="status" aria-live="polite">
+        {coverage.paymentState?.status === 'PENDING' && <span className="spinner-border spinner-border-sm me-2" aria-hidden="true" />}
+        {paymentMessage}
+        {coverage.paymentState?.status === 'CONFIRMED' && !coverage.paidAccessTesting && <p className="small mt-2 mb-0">En el backend de testing debe estar habilitado BILLING_PAID_ACCESS_TESTING para activar el acceso de los pagos verificados.</p>}
+        <div className="d-flex flex-wrap gap-2 mt-3">
+          <button type="button" className="btn btn-sm btn-outline-primary" onClick={() => { void refresh(); }}>Verificar estado</button>
+          {coverage.paymentState?.checkoutUrl && <button type="button" className="btn btn-sm btn-outline-secondary" onClick={resumeCheckout}>Retomar checkout si no completaste el pago</button>}
+        </div>
+        {checkoutError && <p className="text-danger mt-2 mb-0">{checkoutError}</p>}
+      </div>}
     </div></section>
 
     <section aria-labelledby="subscription-plans-title">
@@ -117,7 +143,7 @@ export function BillingCoverage() {
         : <div className="alert alert-warning" role="status">{coverage.testCheckout?.unavailableReason ?? 'El checkout de suscripciones no está configurado en el backend. Revisá la configuración de Mercado Pago del entorno.'}</div>}
       {coverage.status === 'TRIALING' && <p className="text-secondary">Podrás probarlo cuando finalice el período gratuito.</p>}
       <p className="text-secondary">La tarjeta y el medio de pago los elegís directamente en Mercado Pago.</p>
-      <form onSubmit={(event) => { event.preventDefault(); setCheckoutError(null); setCheckoutConfirm(true); }}>
+      {!checkoutInProgress && <form onSubmit={(event) => { event.preventDefault(); setCheckoutError(null); setCheckoutConfirm(true); }}>
         <fieldset disabled={!coverage.testCheckout?.available || coverage.status !== 'EXPIRED' || checkoutBusy}>
           <legend className="visually-hidden">Email para el pago de la suscripción</legend>
           <div className="mb-3">
@@ -128,7 +154,8 @@ export function BillingCoverage() {
           </div>
           <button type="submit" className="btn btn-outline-warning" disabled={!payerEmail.trim()}>Continuar en Mercado Pago</button>
         </fieldset>
-      </form>
+      </form>}
+      {checkoutInProgress && <p className="text-secondary mb-0">Ya hay una solicitud registrada. Consultá su estado en «Tu suscripción» antes de iniciar otro pago.</p>}
     </div></section>
     <ConfirmDialog open={confirm} title="Cambiar hotel cubierto" message="El hotel que deje de estar cubierto conservará sus datos, pero no podrá realizar operaciones." confirmLabel="Guardar cobertura" busy={saving} error={saveError} onCancel={() => setConfirm(false)} onConfirm={() => { void save(); }} />
     <ConfirmDialog open={checkoutConfirm} title="Continuar con el checkout de prueba" message={`Vas a continuar con ${payerEmail.trim()} en Mercado Pago para una suscripción de prueba de ${money(Number(coverage.testCheckout?.monthlyPrice))} por mes. Usá exclusivamente cuentas y medios de pago de prueba. La confirmación no activa automáticamente el acceso.`} confirmLabel="Ir a Mercado Pago" busy={checkoutBusy} error={checkoutError} onCancel={() => setCheckoutConfirm(false)} onConfirm={() => { void startCheckout(); }} />

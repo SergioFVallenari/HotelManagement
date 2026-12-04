@@ -182,6 +182,17 @@ const componentSchemas: Record<string, Json> = {
   ReservationReceipt: js(schemas.reservationReceiptDetailSchema),
 };
 
+const billingPaymentStateSchema: Json = {
+  type: 'object',
+  required: ['status', 'startedAt', 'checkoutUrl'],
+  description: 'Estado informativo del pago; PENDING no concede acceso y CONFIRMED requiere un período vigente con pago aprobado verificado.',
+  properties: {
+    status: { type: 'string', enum: ['NONE', 'PENDING', 'REVIEW', 'CONFIRMED'] },
+    startedAt: { type: ['string', 'null'], format: 'date-time' },
+    checkoutUrl: { type: ['string', 'null'], format: 'uri', description: 'URL existente para retomar un checkout pendiente, nunca para iniciar otro contrato' },
+  },
+};
+
 const paths: Record<string, Json> = {
   '/api/mobile/auth/login': {
     post: op({
@@ -323,6 +334,7 @@ const paths: Record<string, Json> = {
       description: ownerOnly,
       responses: { '200': ok({ type: 'object', properties: {
         status: { type: 'string', enum: ['TRIALING', 'GRANDFATHERED', 'EXPIRED', 'ACTIVE'] },
+        paymentState: billingPaymentStateSchema,
         daysRemaining: { type: ['integer', 'null'] }, trialStartedAt: { type: ['string', 'null'], format: 'date-time' },
         trialEndsAt: { type: ['string', 'null'], format: 'date-time' }, currentPeriodEnd: { type: ['string', 'null'], format: 'date-time' }, maximumHotels: { type: ['integer', 'null'] },
         maximumRoomsPerHotel: { type: ['integer', 'null'] }, maximumUsersPerHotel: { type: ['integer', 'null'] },
@@ -344,6 +356,7 @@ const paths: Record<string, Json> = {
       responses: {
         '200': ok({ type: 'object', required: ['status', 'daysRemaining', 'trialStartedAt', 'trialEndsAt', 'covered', 'plan'], properties: {
           status: { type: 'string', enum: ['TRIALING', 'GRANDFATHERED', 'EXPIRED', 'ACTIVE'] },
+          paymentState: billingPaymentStateSchema,
           daysRemaining: { type: ['integer', 'null'], minimum: 0 },
           trialStartedAt: { type: ['string', 'null'], format: 'date-time' },
           trialEndsAt: { type: ['string', 'null'], format: 'date-time' },

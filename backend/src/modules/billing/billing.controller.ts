@@ -9,6 +9,7 @@ import { unscoped } from '../../lib/tenant.js';
 import { beginTestCheckout } from './billing.checkout.js';
 import { env } from '../../config/env.js';
 import { testCheckoutUnavailableReason } from './billing.checkoutAvailability.js';
+import { getBillingPaymentState } from './billing.paymentState.service.js';
 
 export async function getSubscription(req: Request, res: Response): Promise<void> {
   const coverage = await prisma.ownerBillingCoverage.findUnique({
@@ -22,10 +23,15 @@ export async function getSubscription(req: Request, res: Response): Promise<void
   if (!subscription) {
     throw new AppError(500, 'BILLING_INCOMPLETE', 'La configuración de suscripción está incompleta');
   }
-  const effective = await resolveOwnerBillingStatus(subscription, new Date());
+  const now = new Date();
+  const [effective, paymentState] = await Promise.all([
+    resolveOwnerBillingStatus(subscription, now),
+    getBillingPaymentState(subscription.id, now),
+  ]);
   const needsHotelSelection = effective.status === 'ACTIVE' && await prisma.ownerBillingCoverage.count({ where: { accountId: subscription.id, covered: true } }) > 1;
   res.json({ data: {
     ...effective,
+    paymentState,
     trialStartedAt: subscription.trialStartedAt,
     trialEndsAt: subscription.trialEndsAt,
     covered: coverage.covered,
@@ -40,7 +46,11 @@ export async function getCoverage(req: Request, res: Response): Promise<void> {
     select: { id: true, status: true, trialStartedAt: true, trialEndsAt: true, hotels: { select: { companyId: true, covered: true, company: { select: { name: true } } }, orderBy: { companyId: 'asc' } } },
   });
   if (!account) throw new AppError(404, 'BILLING_NOT_FOUND', 'No se encontró tu cuenta de suscripción');
-  const effective = await resolveOwnerBillingStatus(account, new Date());
+  const now = new Date();
+  const [effective, paymentState] = await Promise.all([
+    resolveOwnerBillingStatus(account, now),
+    getBillingPaymentState(account.id, now),
+  ]);
   const companyIds = account.hotels.map((hotel) => hotel.companyId);
   const [rooms, users] = companyIds.length ? await unscoped(() => Promise.all([
     prisma.room.groupBy({ by: ['companyId'], where: { companyId: { in: companyIds }, isActive: true }, _count: { _all: true } }),
@@ -51,6 +61,7 @@ export async function getCoverage(req: Request, res: Response): Promise<void> {
   const checkoutUnavailableReason = testCheckoutUnavailableReason(env.billingMpTest, env.appEnv, env.frontendUrl);
   res.json({ data: {
     ...effective,
+    paymentState,
     trialStartedAt: account.trialStartedAt,
     trialEndsAt: account.trialEndsAt,
     maximumHotels: account.status === 'GRANDFATHERED' ? null : TRIAL_MAX_HOTELS,
