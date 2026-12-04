@@ -13,7 +13,7 @@ type Coverage = {
   maximumRoomsPerHotel: number | null;
   maximumUsersPerHotel: number | null;
   paidAccessTesting: boolean;
-  testCheckout?: { available: boolean; monthlyPrice: string | null; currency: string | null };
+  testCheckout?: { available: boolean; monthlyPrice: string | null; currency: string | null; unavailableReason?: string | null };
   hotels: Array<{ id: number; name: string; covered: boolean; activeRooms: number; activeUsers: number }>;
 };
 
@@ -27,7 +27,6 @@ export function BillingCoverage() {
   const [checkoutConfirm, setCheckoutConfirm] = useState(false);
   const [checkoutBusy, setCheckoutBusy] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
-  const [payerEmail, setPayerEmail] = useState('');
   const coverage = data?.data;
   const selected = selection ?? coverage?.hotels.filter((hotel) => hotel.covered).map((hotel) => hotel.id) ?? [];
 
@@ -52,7 +51,7 @@ export function BillingCoverage() {
     setCheckoutBusy(true);
     setCheckoutError(null);
     try {
-      const result = await api<{ data: { checkoutUrl: string } }>('/billing/checkout', { method: 'POST', body: { payerEmail: payerEmail.trim() } });
+      const result = await api<{ data: { checkoutUrl: string } }>('/billing/checkout', { method: 'POST', body: {} });
       const url = new URL(result.data.checkoutUrl);
       if (url.protocol !== 'https:' || url.username || url.password || (url.hostname !== 'mercadopago.com.ar' && !url.hostname.endsWith('.mercadopago.com.ar'))) throw new Error('La dirección de pago no es válida.');
       window.location.assign(url.toString());
@@ -79,7 +78,7 @@ export function BillingCoverage() {
         <div className="col-md-6"><div className="card h-100 shadow-sm border-primary"><div className="card-body p-4 d-flex flex-column">
           <div className="d-flex align-items-center justify-content-between gap-2"><h3 className="h5 mb-0">LAIXIA</h3><span className="badge text-bg-primary">Plan base</span></div>
           <p className="mt-3 mb-1"><strong className="fs-3">{money(15000)}</strong><span className="text-secondary"> / mes</span></p>
-          <p className="small text-secondary">Precio del plan. La contratación para clientes todavía no está habilitada.</p>
+          <p className="small text-secondary">Precio comercial del plan. El checkout disponible en esta etapa es de prueba.</p>
           <ul className="list-unstyled d-grid gap-2 mt-2 mb-0"><li>✓ 1 hotel cubierto</li><li>✓ Hasta 5 habitaciones activas</li><li>✓ Hasta 3 usuarios activos</li></ul>
           <p className="mt-auto pt-3 mb-0 small text-secondary">La prueba gratuita incluye estos mismos límites.</p>
         </div></div></div>
@@ -110,13 +109,15 @@ export function BillingCoverage() {
       </fieldset>
     </div></section>
 
-    {coverage.testCheckout?.available && <section className="card border-warning" aria-labelledby="subscription-testing-title"><div className="card-body p-4">
-      <h2 id="subscription-testing-title" className="h5">Prueba interna del checkout</h2>
-      <p>Este flujo cobra <strong>{money(Number(coverage.testCheckout.monthlyPrice))} de prueba por mes</strong>, no el precio comercial de {money(15000)}. Usá exclusivamente cuentas y medios de pago de prueba; no es una contratación para clientes.</p>
+    <section className="card border-warning" aria-labelledby="subscription-testing-title"><div className="card-body p-4">
+      <h2 id="subscription-testing-title" className="h5">Suscribirme con Mercado Pago · prueba interna</h2>
+      {coverage.testCheckout?.available
+        ? <p>Este flujo cobra <strong>{money(Number(coverage.testCheckout.monthlyPrice))} de prueba por mes</strong>, no el precio comercial de {money(15000)}. Usá exclusivamente cuentas y medios de pago de prueba; no es una contratación para clientes.</p>
+        : <div className="alert alert-warning" role="status">{coverage.testCheckout?.unavailableReason ?? 'El checkout de suscripciones no está configurado en el backend. Revisá la configuración de Mercado Pago del entorno.'}</div>}
       {coverage.status === 'TRIALING' && <p className="text-secondary">Podrás probarlo cuando finalice el período gratuito.</p>}
-      {coverage.status === 'EXPIRED' && <div className="mb-3"><label htmlFor="billing-payer-email" className="form-label">Email de la cuenta compradora de prueba</label><input id="billing-payer-email" type="email" className="form-control" value={payerEmail} maxLength={254} onChange={(event) => setPayerEmail(event.target.value)} /></div>}
-      <button type="button" className="btn btn-outline-warning" disabled={coverage.status !== 'EXPIRED' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payerEmail.trim())} onClick={() => { setCheckoutError(null); setCheckoutConfirm(true); }}>Abrir checkout de prueba</button>
-    </div></section>}
+      <p className="text-secondary">En Mercado Pago podrás elegir tu medio de pago o cargar una tarjeta para autorizar la suscripción.</p>
+      <button type="button" className="btn btn-outline-warning" disabled={!coverage.testCheckout?.available || coverage.status !== 'EXPIRED' || checkoutBusy} onClick={() => { setCheckoutError(null); setCheckoutConfirm(true); }}>Ir a Mercado Pago</button>
+    </div></section>
     <ConfirmDialog open={confirm} title="Cambiar hotel cubierto" message="El hotel que deje de estar cubierto conservará sus datos, pero no podrá realizar operaciones." confirmLabel="Guardar cobertura" busy={saving} error={saveError} onCancel={() => setConfirm(false)} onConfirm={() => { void save(); }} />
     <ConfirmDialog open={checkoutConfirm} title="Continuar con el checkout de prueba" message={`Se abrirá Mercado Pago para una suscripción de prueba de ${money(Number(coverage.testCheckout?.monthlyPrice))} por mes. Usá exclusivamente cuentas y medios de pago de prueba. La confirmación no activa automáticamente el acceso.`} confirmLabel="Continuar" busy={checkoutBusy} error={checkoutError} onCancel={() => setCheckoutConfirm(false)} onConfirm={() => { void startCheckout(); }} />
   </div>;
