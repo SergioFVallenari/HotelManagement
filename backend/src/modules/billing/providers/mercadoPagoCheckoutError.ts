@@ -25,7 +25,7 @@ export function checkoutRejectionReason(status: number, payload: unknown): Check
 export function checkoutRejectionMessage(status: number, reason: CheckoutRejectionReason): string {
   const messages: Record<CheckoutRejectionReason, string> = {
     CREDENTIALS: 'Mercado Pago rechazó la credencial de suscripciones o sus permisos. Revisá BILLING_MP_TEST_ACCESS_TOKEN en el backend.',
-    PAYER_EMAIL: 'Mercado Pago rechazó el email registrado del titular. Verificá que sea válido para el comprador de prueba usado en esta integración.',
+    PAYER_EMAIL: 'Mercado Pago rechazó el email de la cuenta compradora. Revisá el email ingresado y usá el de tu cuenta compradora de prueba.',
     SAME_ACCOUNT: 'Mercado Pago no permite que el comprador y el vendedor sean la misma cuenta. Usá una cuenta compradora de prueba distinta.',
     MIXED_ACCOUNTS: 'Mercado Pago no permite combinar cuentas reales y de prueba en esta suscripción. Revisá las cuentas compradora y vendedora de testing.',
     RETURN_URL: 'Mercado Pago rechazó la URL de retorno. Revisá FRONTEND_URL y su acceso público por HTTPS.',

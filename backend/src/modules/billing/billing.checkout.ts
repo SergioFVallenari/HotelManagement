@@ -6,15 +6,12 @@ import { buildMercadoPagoPendingSubscription } from './providers/mercadoPagoChec
 import { createMercadoPagoPendingSubscription } from './providers/mercadoPagoClient.js';
 import { trialIsActive } from './billing.period.js';
 import { testCheckoutUnavailableReason } from './billing.checkoutAvailability.js';
-import { completeCheckoutAttempt } from './billing.checkoutAttempt.js';
+import { completeCheckoutAttempt, reusableCheckoutUrl } from './billing.checkoutAttempt.js';
 
-export async function beginTestCheckout(ownerId: number) {
+export async function beginTestCheckout(ownerId: number, payerEmail: string) {
   const config = env.billingMpTest;
   const unavailableReason = testCheckoutUnavailableReason(config, env.appEnv, env.frontendUrl);
   if (unavailableReason) throw new AppError(503, 'BILLING_CHECKOUT_DISABLED', unavailableReason);
-  const owner = await prisma.user.findUnique({ where: { id: ownerId }, select: { email: true } });
-  if (!owner) throw new AppError(404, 'BILLING_NOT_FOUND', 'No se encontró tu cuenta de suscripción');
-  const payerEmail = owner.email.trim();
   const returnUrl = new URL('/settings?tab=suscripcion', env.frontendUrl).toString();
   try {
     buildMercadoPagoPendingSubscription({ accountId: 1, contractId: 1, payerEmail, amount: config.monthlyPrice, currency: 'ARS', returnUrl, idempotencyKey: 'validacion' });
@@ -31,8 +28,8 @@ export async function beginTestCheckout(ownerId: number) {
     }
     const existing = await tx.ownerBillingContract.findFirst({ where: { accountId: account.id, status: { in: ['PENDING', 'AUTHORIZED'] } }, orderBy: { id: 'desc' } });
     if (existing) {
-      if (existing.status === 'PENDING' && existing.checkoutUrl) return { contract: existing, created: false };
-      throw new AppError(409, 'BILLING_CHECKOUT_PENDING', 'Ya existe una suscripción en curso. Esperá la conciliación antes de volver a intentar.');
+      const checkoutUrl = reusableCheckoutUrl(existing, payerEmail);
+      return { contract: { ...existing, checkoutUrl }, created: false };
     }
     const contract = await tx.ownerBillingContract.create({ data: {
       accountId: account.id, provider: 'MERCADOPAGO', amount: config.monthlyPrice, currency: 'ARS', requestKey: randomUUID(), payerEmail,

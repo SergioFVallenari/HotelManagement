@@ -6,6 +6,14 @@ interface PendingSubscription {
   authorizationUrl: string;
 }
 
+export function reusableCheckoutUrl(contract: { status: string; checkoutUrl: string | null; payerEmail: string | null }, payerEmail: string): string {
+  if (contract.status === 'PENDING' && contract.checkoutUrl) {
+    if (contract.payerEmail?.trim().toLowerCase() === payerEmail.trim().toLowerCase()) return contract.checkoutUrl;
+    throw new AppError(409, 'BILLING_CHECKOUT_PENDING', 'Ya hay una solicitud de pago pendiente con otro email. Retomá esa solicitud o revisala antes de cambiar la cuenta compradora.');
+  }
+  throw new AppError(409, 'BILLING_CHECKOUT_PENDING', 'Ya existe una suscripción en curso. Esperá la conciliación antes de volver a intentar.');
+}
+
 interface CheckoutAttemptDependencies {
   create: () => Promise<PendingSubscription>;
   save: (subscription: PendingSubscription) => Promise<void>;

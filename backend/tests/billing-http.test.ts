@@ -63,7 +63,7 @@ test('billing HTTP aísla la empresa activa y exige OWNER', { skip: !enabled }, 
     const foreign = await fetch(coverageUrl, { method: 'PUT', headers: { cookie, 'content-type': 'application/json', 'X-GH-CSRF': '1' }, body: JSON.stringify({ companyIds: [grandfathered.companyId] }) });
     assert.equal(foreign.status, 403);
     if (process.env.BILLING_MP_TEST_ENABLED !== 'true') {
-      const checkout = await fetch(`http://127.0.0.1:${address.port}/api/billing/checkout`, { method: 'POST', headers: { cookie, 'X-GH-CSRF': '1' } });
+      const checkout = await fetch(`http://127.0.0.1:${address.port}/api/billing/checkout`, { method: 'POST', headers: { cookie, 'content-type': 'application/json', 'X-GH-CSRF': '1' }, body: JSON.stringify({ payerEmail: 'comprador@example.test' }) });
       assert.equal(checkout.status, 503);
       assert.equal(((await checkout.json()) as { error: { code: string } }).error.code, 'BILLING_CHECKOUT_DISABLED');
     }

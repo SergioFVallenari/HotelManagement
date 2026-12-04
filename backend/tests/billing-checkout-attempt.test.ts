@@ -1,10 +1,26 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { completeCheckoutAttempt } from '../src/modules/billing/billing.checkoutAttempt.js';
+import { completeCheckoutAttempt, reusableCheckoutUrl } from '../src/modules/billing/billing.checkoutAttempt.js';
 import { AppError } from '../src/lib/AppError.js';
 import { BillingProviderOutcomeUnknown, BillingProviderRejected } from '../src/modules/billing/providers/mercadoPagoClient.js';
 
 const subscription = { externalId: 'sub-123', authorizationUrl: 'https://www.mercadopago.com.ar/subscriptions/checkout?id=sub-123' };
+
+test('solo reutiliza un checkout pendiente para la misma cuenta compradora', () => {
+  const contract = { status: 'PENDING', checkoutUrl: subscription.authorizationUrl, payerEmail: 'comprador@example.test' };
+  assert.equal(reusableCheckoutUrl(contract, ' COMPRADOR@example.test '), subscription.authorizationUrl);
+  assert.throws(() => reusableCheckoutUrl(contract, 'owner@example.test'), (err: unknown) => err instanceof AppError && err.statusCode === 409 && err.message.includes('otro email'));
+  assert.throws(() => reusableCheckoutUrl({ ...contract, payerEmail: null }, 'comprador@example.test'), AppError);
+});
+
+test('no reutiliza un intento sin URL ni una suscripción autorizada aunque coincida el email', () => {
+  for (const contract of [
+    { status: 'PENDING', checkoutUrl: null, payerEmail: 'comprador@example.test' },
+    { status: 'AUTHORIZED', checkoutUrl: subscription.authorizationUrl, payerEmail: 'comprador@example.test' },
+  ]) {
+    assert.throws(() => reusableCheckoutUrl(contract, 'comprador@example.test'), (err: unknown) => err instanceof AppError && err.code === 'BILLING_CHECKOUT_PENDING');
+  }
+});
 
 test('un rechazo definitivo cierra solo el intento local y devuelve el motivo sin repetir la solicitud', async () => {
   const steps: string[] = [];
