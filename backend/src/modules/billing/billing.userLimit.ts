@@ -7,7 +7,7 @@ import { TRIAL_LIMITS } from './billing.entitlements.js';
 export async function preflightUserLimit(companyId: number): Promise<void> {
   if (!env.billingLimitsTesting) return;
   const setting = await prisma.$queryRaw<Array<{ enabled: boolean }>>`SELECT "userLimitEnabled" AS enabled FROM "BillingLimitControl" WHERE id = 1`;
-  if (!setting[0]?.enabled) return;
+  if (!setting[0]?.enabled) throw new AppError(503, 'BILLING_LIMITS_NOT_CONFIGURED', 'El control de usuarios no está habilitado en la base de testing.');
   const [coverage, active] = await unscoped(() => Promise.all([
     prisma.ownerBillingCoverage.findUnique({ where: { companyId }, select: { account: { select: { status: true } } } }),
     prisma.userCompany.count({ where: { companyId, isActive: true } }),

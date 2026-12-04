@@ -16,7 +16,7 @@ import {
   updateReservationSchema,
 } from '../modules/reservations/reservations.schema.js';
 import { recordPaymentSchema } from '../modules/payments/payments.schema.js';
-import { createCompanySchema, updateCompanySettingsSchema } from '../modules/companies/companies.schema.js';
+import { updateCompanySettingsSchema } from '../modules/companies/companies.schema.js';
 import { createUserSchema } from '../modules/users/users.schema.js';
 import { authUrlSchema, regenerateSchema } from '../modules/mercadopago/mp.schema.js';
 import {
@@ -543,14 +543,11 @@ const paths: Record<string, Json> = {
     }),
     post: op({
       tags: ['Empresas'],
-      summary: 'Crear hotel (propietario)',
-      description: `${ownerOnly} Crea una nueva "Company" con un usuario "ADMIN" inicial.`,
-      requestBody: jsonBody(js(createCompanySchema, 'input'), 'Datos del hotel y del administrador inicial'),
+      summary: 'Alta de hoteles adicionales deshabilitada',
+      description: `${ownerOnly} La creación de hoteles adicionales está deshabilitada hasta que esté disponible el plan Multihotel.`,
       responses: {
-        '201': ok(ref('Company'), 'Hotel creado'),
         ...errors({
-          '400': 'Datos inválidos (`VALIDATION_ERROR`)',
-          '409': '`DUPLICATE`: ya existe un hotel con ese nombre',
+          '403': '`HOTEL_CREATION_DISABLED`: no se admiten hoteles adicionales',
         }),
       },
     }),

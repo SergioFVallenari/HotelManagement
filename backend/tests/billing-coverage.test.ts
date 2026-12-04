@@ -2,11 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { canCoverAdditionalHotel, evaluateHotelCoverage, TRIAL_MAX_HOTELS } from '../src/modules/billing/billing.coverage.js';
 
-test('trial permite cubrir hasta tres hoteles sin reiniciar la cobertura existente', () => {
-  assert.equal(TRIAL_MAX_HOTELS, 3);
-  assert.equal(canCoverAdditionalHotel({ hotelId: 3, coveredHotelIds: [1, 2], maximum: TRIAL_MAX_HOTELS }), true);
-  assert.equal(canCoverAdditionalHotel({ hotelId: 4, coveredHotelIds: [1, 2, 3], maximum: TRIAL_MAX_HOTELS }), false);
-  assert.equal(canCoverAdditionalHotel({ hotelId: 2, coveredHotelIds: [1, 2, 3], maximum: TRIAL_MAX_HOTELS }), true);
+test('trial cubre un solo hotel', () => {
+  assert.equal(TRIAL_MAX_HOTELS, 1);
+  assert.equal(canCoverAdditionalHotel({ hotelId: 1, coveredHotelIds: [], maximum: TRIAL_MAX_HOTELS }), true);
+  assert.equal(canCoverAdditionalHotel({ hotelId: 2, coveredHotelIds: [1], maximum: TRIAL_MAX_HOTELS }), false);
+  assert.equal(canCoverAdditionalHotel({ hotelId: 1, coveredHotelIds: [1], maximum: TRIAL_MAX_HOTELS }), true);
 });
 
 test('un plan con menos cupos conserva los hoteles registrados, pero no agrega cobertura', () => {

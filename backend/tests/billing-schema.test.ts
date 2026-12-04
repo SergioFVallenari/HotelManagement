@@ -9,9 +9,9 @@ test('el checkout requiere email del pagador y rechaza campos adicionales', () =
   }
 });
 
-test('la selección admite hasta tres hoteles distintos', () => {
-  assert.equal(updateCoverageSchema.safeParse({ companyIds: [1, 2, 3] }).success, true);
-  for (const companyIds of [[1, 2, 3, 4], [1, 1], [0], [-1]]) {
+test('la selección admite solo un hotel', () => {
+  assert.equal(updateCoverageSchema.safeParse({ companyIds: [1] }).success, true);
+  for (const companyIds of [[1, 2], [1, 1], [0], [-1]]) {
     assert.equal(updateCoverageSchema.safeParse({ companyIds }).success, false);
   }
   assert.equal(updateCoverageSchema.safeParse({ companyIds: [1], ownerId: 2 }).success, false);

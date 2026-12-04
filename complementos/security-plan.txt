@@ -1,0 +1,57 @@
+PLAN DE SEGURIDAD - gestionHotel
+=================================
+Estado: PENDIENTE DE IMPLEMENTAR
+Decisiones tomadas: CORS = localhost:5173 + Lambda URL | JWT = 2 horas
+
+
+FASE 1 - Endurecer la app (codigo, costo $0, se deploya con `bash deploy.sh`)
+----------------------------------------------------------------------------
+| Cambio          | Detalle                                                          |
+|-----------------|------------------------------------------------------------------|
+| helmet          | Headers de seguridad en app.ts (nosniff, HSTS, quita x-powered-by) |
+| Rate limit      | express-rate-limit en POST /api/auth/login (5/min/IP -> 429).      |
+|                 | Antes: app.set('trust proxy', 1) para leer la IP real              |
+|                 | (X-Forwarded-For) detras del adapter                               |
+| CORS allowlist  | origin: ['http://localhost:5173',                                  |
+|                 | 'https://6rpyewmzupirfb545vbhak666a0vhuwm.lambda-url.us-east-2.on.aws'] |
+|                 | configurable por env (CORS_ORIGINS)                                 |
+| JWT             | Expiraci�n 2h (no 12h); firmar con issuer 'gestion-hotel' +          |
+|                 | audience 'gestion-hotel-front'; validarlos en middleware/auth.ts      |
+| Login hardening | Delay ~300ms en login fallido (anti-enumeracion de usuarios);        |
+|                 | 401 generico ya existe                                               |
+| morgan          | Log de requests (metodo/ruta/status/IP/ms) -> CloudWatch             |
+| pnpm audit      | Revisar dependencias actuales                                        |
+
+NOTA: el rate limit en Lambda es in-memory POR INSTANCIA -> frena abuso casual,
+pero no es un limite global estricto. Para limite real: Fase 3 (API Gateway).
+
+
+FASE 2 - Higiene de infra (manual)
+----------------------------------
+- Mover DATABASE_URL y JWT_SECRET a AWS Secrets Manager (Lambda los lee al arrancar).
+- Cerrar RDS: quitar la regla 5432 de tu IP (153.67.181.57/32) del SG del RDS
+  cuando ya no corras `migrate deploy` desde casa (queda solo lambda-sg).
+- Crear IAM user de solo-deploy (ECR push + lambda update) para CI, sin usar
+  sergio-dev (AdministratorAccess) en automatizaciones.
+
+
+FASE 3 - Reverse proxy AWS (opcional, con costo)
+------------------------------------------------
+- API Gateway HTTP API delante de la Lambda:
+    * rate limit global a nivel plataforma
+    * custom domain (api.tudominio.com)
+    * elimina la Function URL publica directa
+- WAF cuesta ~USD 5/mes + USD 0.60/1M (NO free) -> solo si hara falta.
+- Nota: en Lambda no hace falta nginx; el "reverse proxy" natural de AWS es
+  API Gateway / CloudFront. nginx aplica a EC2/contenedores.
+
+PENDIENTES DE TU PARTE
+----------------------
+- Password manager para el JWT_SECRET nuevo (al rotar en F1) y copia de los
+  secret keys del IAM (AWS no los vuelve a mostrar).
+
+COSTOS ACTUALES (despues resize a db.t3.micro)
+----------------------------------------------
+- RDS db.t3.micro: USD 0/mes (Free Tier 12 meses, 20GB incluidos).
+- Lambda: USD 0 en reposo (cobro por uso).
+- ECR: ~USD 0.04/mes (no cubierto por free tier).

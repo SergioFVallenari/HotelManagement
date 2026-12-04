@@ -1,4 +1,4 @@
-export const TRIAL_MAX_HOTELS = 3;
+export const TRIAL_MAX_HOTELS = 1;
 
 export type CoverageDecision = {
   covered: boolean;

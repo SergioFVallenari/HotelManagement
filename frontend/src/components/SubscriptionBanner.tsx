@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useApi } from '../api/useApi';
 import { dateTimeShort } from '../lib/format';
@@ -12,9 +13,14 @@ type Subscription = {
 };
 
 export function SubscriptionBanner({ companyId }: { companyId: number }) {
-  const { data } = useApi<{ data: Subscription }>('/billing/subscription', { pollMs: 300_000 });
+  const { data, refresh } = useApi<{ data: Subscription }>('/billing/subscription', { pollMs: 300_000 });
   const location = useLocation();
   const subscription = data?.data;
+  useEffect(() => {
+    const onCoverageUpdated = () => { void refresh(); };
+    window.addEventListener('billing:coverage-updated', onCoverageUpdated);
+    return () => window.removeEventListener('billing:coverage-updated', onCoverageUpdated);
+  }, [refresh]);
   if (!subscription || (subscription.status === 'GRANDFATHERED' && subscription.covered)) return null;
   const expired = subscription.status === 'EXPIRED';
   return <div className={`alert ${expired || !subscription.covered || subscription.needsHotelSelection ? 'alert-warning' : 'alert-info'} mb-3`} role="status" key={companyId}>

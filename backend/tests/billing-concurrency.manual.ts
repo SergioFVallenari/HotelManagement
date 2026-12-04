@@ -24,8 +24,11 @@ async function main(): Promise<void> {
   await db.connect();
   try {
     const control = await db.query('UPDATE public."BillingLimitControl" SET "userLimitEnabled" = true WHERE id = 1 AND "userLimitEnabled" = false RETURNING id');
-    if (control.rowCount !== 1) throw new Error('El control de usuarios no está desactivado o no existe');
-    controlChanged = true;
+    controlChanged = control.rowCount === 1;
+    if (!controlChanged) {
+      const current = await db.query('SELECT "userLimitEnabled" FROM public."BillingLimitControl" WHERE id = 1');
+      if (current.rows[0]?.userLimitEnabled !== true) throw new Error('El control de usuarios no existe');
+    }
     const roles = await db.query('SELECT id, role FROM public."UserType" WHERE role IN ($1, $2)', ['OWNER', 'RECEPCIONISTA']);
     const ownerRole = roles.rows.find((r) => r.role === 'OWNER');
     const employeeRole = roles.rows.find((r) => r.role === 'RECEPCIONISTA');
