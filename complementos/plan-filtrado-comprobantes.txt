@@ -1,0 +1,417 @@
+===============================================================================
+PLAN - FILTRADO DE COMPROBANTES SUBIDOS POR EL HUESPED
+(estado: NO IMPLEMENTADO - decision del 2026-10-22: "sin filtro por ahora")
+===============================================================================
+
+Contexto
+--------
+El formulario publico de reserva (/reserva/<token>) acepta que el huesped suba
+un comprobante de la transferencia del anticipo. Hoy ese archivo se valida
+solo por METADATA: tamano (<= 5 MB), mimeType declarado y prefijo del path.
+No hay ninguna inspeccion del CONTENIDO.
+
+Riesgo que motiva este plan:
+  1. Contenido inapropiado (NSFW) que le aparece a la recepcion cuando aprieta
+     "Ver comprobante".
+  2. Basura que no es un comprobante (meme, captura de pantalla, foto del
+     perro, pared en blanco). Es el caso MAS frecuente y el que mas tiempo le
+     hace perder a recepcion.
+  3. Un archivo HTML disfrazado de .png: hoy se puede subir y abrir desde
+     *.supabase.co. No es XSS (otro origen), pero si phishing.
+
+Lo que este plan NO resuelve:
+  - Fraude. Alguien puede subir el comprobante de otra persona, perfectamente
+    valido. Eso lo sigue atajando el humano que aprueba (la reserva nace
+    PENDING justamente para eso). La moderacion es higiene, no seguridad.
+
+
+Restriccion de arquitectura (define todo)
+-----------------------------------------
+El binario NUNCA pasa por el backend. El navegador hace PUT directo a
+Supabase Storage con una URL firmada; la Lambda solo recibe `receiptPath` y
+consulta metadata con info(). Consecuencia: cualquier filtro tiene que VOLVER
+A LEER el objeto desde Storage despues de subido. No hay alternativa, ni
+dentro del backend ni con n8n.
+
+Archivos involucrados hoy:
+  backend/src/modules/booking/booking.storage.ts
+      RECEIPTS_BUCKET='booking-receipts', MAX_RECEIPT_BYTES=5MB,
+      ALLOWED_RECEIPT_TYPES, createReceiptUploadUrl(), getReceiptInfo(),
+      removeReceipt(), createReceiptUrl(path, ttl=120)
+  backend/src/modules/booking/booking.service.ts
+      createReceiptUpload()  -> valida mime/size DECLARADOS
+      submitBooking()        -> valida prefijo + info() y crea la reserva
+      getReservationReceipt()-> URL firmada de 120 s para la recepcion
+  backend/src/modules/booking/booking.schema.ts
+      receiptUploadSchema { fileName, mimeType, size }
+  prisma/schema.prisma -> model ReservationReceipt
+      (id, companyId, reservationId @unique, storagePath, fileName,
+       mimeType, size, externalRef, createdAt)
+  frontend/src/components/ReservationDetail.tsx
+      openReceipt() -> GET /reservations/:id/receipt, renderiza <img> si
+      mimeType.startsWith('image/')
+
+
+Hallazgo importante sobre las validaciones actuales
+---------------------------------------------------
+- allowedMimeTypes del bucket y getReceiptInfo().contentType validan el
+  Content-Type DECLARADO POR EL CLIENTE, no los bytes. Un JPEG NSFW se declara
+  image/jpeg y pasa. Un HTML se declara image/png y pasa.
+- O sea: el chequeo de MIME NUNCA va a frenar un NSFW. Solo el contenido.
+- A favor: el comprobante NO se renderiza solo. La recepcion tiene que apretar
+  "Ver comprobante" -> GET receipt -> URL firmada de 120 s. El riesgo es
+  "le aparece basura cuando hace su trabajo", no "le aparece al abrir lista".
+
+
+===============================================================================
+FASE 0 - CERRAR EL AGUJERO REAL (sin IA, costo $0)
+Recomendada igual, con o sin Fase 1. Es la que arregla el phishing y la que
+habilita a Fase 1 (no le mandas un ZIP a un modelo).
+===============================================================================
+
+0.1 Helper unico de descarga
+    En booking.storage.ts agregar:
+
+        downloadReceipt(path): Promise<Uint8Array>   // getObject por bytes
+
+    Una sola descarga (<= 5 MB, entra tranquilo en la Lambda) que despues
+    reusan el sniff de la 0.2 y, si existe la Fase 1, la llamada al modelo.
+    Alternativa mas barata: URL firmada + header `Range: bytes=0-15` para el
+    sniff, pero entonces la Fase 1 necesita una segunda descarga. Preferir la
+    descarga unica.
+
+0.2 Sniff de magic bytes (funcion PURA, testeable)
+    Nuevo archivo: backend/src/lib/fileSignature.ts
+
+        sniffMimeType(bytes: Uint8Array): string | null
+          FF D8 FF                          -> image/jpeg
+          89 50 4E 47 0D 0A 1A 0A           -> image/png
+          52 49 46 46 .. .. .. .. 57 45 42 50 -> image/webp  (RIFF en 0-3, WEBP en 8-11)
+          25 50 44 46 2D ("%PDF-")          -> application/pdf
+          resto                             -> null
+
+    Regla: el tipo SNIFFEADO tiene que ser IGUAL al declarado, no solo estar
+    en la allowlist. Si no coincide -> 400 y removeReceipt(). Esto mata al
+    HTML-disfrazado-de-PNG y al .zip renombrado.
+
+    Mensaje (español): "El archivo no es una imagen ni un PDF validos."
+
+0.3 Forzar descarga en el link de la recepcion
+    createReceiptUrl() -> createSignedUrl(path, ttl, { download: fileName }).
+    Asi el navegador baja el archivo en vez de renderizarlo en supabase.co.
+    Costo: cero. Cierra el vector de phishing de raiz.
+
+0.4 Ubicacion de la validacion
+    En submitBooking(), despues del info() que ya existe y ANTES de crear la
+    reserva. Si falla: removeReceipt(receiptPath) + AppError 400 (el patron de
+    borrado ya esta implementado en el catch de submitBooking).
+
+    NO ponerlo en createReceiptUpload(): ese endpoint se puede llamar 20 veces
+    cada 10 min con el mismo token y no deberia descargar nada.
+
+0.5 Ajustes menores opcionales
+    - Bajar rateLimiter de POST /:token/receipt (hoy 20 / 10 min por IP).
+    - Revisar si se quiere seguir aceptando PDF (si se saca, Fase 1 se
+      simplifica mucho y el 100% del flujo pasa a ser imagen).
+
+
+===============================================================================
+FASE 1 - MODERACION DE CONTENIDO CON GEMINI (recomendada)
+===============================================================================
+
+Por que Gemini y no otra cosa
+-----------------------------
+- Ya existe la key (GEMINI_API_KEY) y el cliente (backend/src/modules/ai/
+  ai.client.ts: generateContent + responseSchema + header x-goog-api-key +
+  timeout 15 s + 3 reintentos con backoff ante 429/503).
+- Lee imagenes Y PDFs en el MISMO camino. Rekognition no procesa PDFs. Google
+  Vision SafeSearch solo acepta PDFs via GCS async.
+- El bloqueo de safety ES la señal de NSFW: si Gemini corta con
+  finishReason/blockReason = SAFETY sobre la imagen, eso es exactamente lo que
+  se quiere filtrar. No hace falta clasificador aparte.
+- Contesta la pregunta que de verdad importa: "¿esto es un comprobante de
+  transferencia?". Eso ataja el spam real, que nsfwjs no ataja en absoluto.
+
+Contra (evaluar antes de implementar)
+-------------------------------------
+- Manda datos bancarios del huesped a Google (nombre, CBU/alias, importes).
+  Politica actual de la API: tier GRATUITO puede usar los datos para mejorar
+  productos; tier PAGO no. Si esto es bloqueante -> Rekognition (AWS ya es
+  procesador, pero sin PDFs) o el worker de la Fase 2.
+- Es probabilistico. Falso positivo = un huesped legitimo no puede subir su
+  comprobante. Mitigar con mensaje claro y que la recepcion pueda pedir otro.
+
+1.1 Precondiciones a VERIFICAR antes de escribir codigo
+    a) El id real del modelo. config/env.ts usa por default
+       `gemini-3.5-flash`, pero la pagina de precios lista
+       `gemini-3.5-flash-lite`, `gemini-3.6-flash`, `gemini-3.8-flash` y
+       `gemini-3-flash-preview`; NO lista `gemini-3.5-flash`. Pegar un
+       generateContent real con la key y ver que responda. Si el id esta
+       viejo, corregir el default de GEMINI_MODEL en el mismo PR.
+    b) Confirmar que el proyecto de Google tiene BILLING habilitado (es lo que
+       compra el "no se usan para entrenar"). Sin billing, los comprobantes de
+       los huespedes entrenan el modelo.
+    c) Decidir politica de PII y dejarla escrita en AGENTS.md §9.
+
+1.2 Llamada al modelo
+    Nuevo archivo: backend/src/modules/booking/receipt.moderation.ts
+
+    - Build puro y testeable del prompt/schema, siguiendo el patron de
+      modules/ai/ai.prompt.ts y ai.reply.ts (funciones puras + parser con
+      fallback, nunca tira excepcion hacia arriba).
+    - Contenido: el archivo en base64 (inlineData, mimeType sniffado en 0.2),
+      mas el contexto de la reserva (importe del anticipo congelado en el
+      link) para pedir `amountMatches` como PISTA, no como gate.
+    - responseSchema (JSON):
+
+        {
+          "isReceipt":  boolean,   // ¿es un comprobante de transferencia?
+          "hasNsfw":    boolean,   // desnudos / contenido sexual explicito
+          "hasViolence":boolean,   // opcional
+          "amountMatches": boolean,// pista: ¿el importe visible coincide?
+          "reason":     string     // <= 200 chars, en español
+        }
+
+    - CRITICO: generationConfig.thinkingLevel = "minimal".
+      En Gemini 3 el razonamiento viene ON por defecto en "medium" y esos
+      tokens se cobran como SALIDA ($2,50/1M = 8x el precio de entrada). Para
+      una clasificacion binaria no hace falta razonar. Baja costo y latencia.
+      (En 2.5 el campo se llama thinkingBudget.)
+
+    - Parseo: si la respuesta viene vacia / con fences / con texto suelto /
+      con SAFETY -> FLAGGED si fue por safety, SUGGEST/OK si fue ilegible.
+      NUNCA romper el submit por un fallo de parseo.
+
+1.3 Politica de fallo: FAIL-OPEN
+    Mismo criterio que ya usa el proyecto con AI_NOT_CONFIGURED (la IA no
+    puede bloquear una reserva):
+      - FLAGGED (NSFW o no es comprobante) -> 400 + removeReceipt(), NO se
+        crea la reserva.
+      - Error de red / 429 / timeout / sin key / respuesta ilegible ->
+        se ACEPTA la reserva y el comprobante queda moderationStatus=PENDING
+        para revision manual.
+    Timeout corto propio (~3 s) distinto de los 15 s del asistente.
+
+1.4 Donde corre: SINCRONICO en submitBooking()
+    - 1 sola llamada por reserva (el token es de un solo uso -> techo duro de
+      costo y de abuso).
+    - Latencia: +0,8 - 1,5 s al submit. Aceptable: el huesped viene de subir
+      5 MB.
+    - Si se prefiere asincronico (fire-and-forget, patron de maybeAutoReply),
+      hay que aceptar que el archivo YA esta subido y clickeable: mitigar
+      con moderationStatus=PENDING que tapa el preview (ver 1.6).
+      Variante valida si molesta la latencia; pierde el "no se guarda".
+
+
+===============================================================================
+CAMBIOS DE DATOS / API / UI (aplican a Fase 1)
+===============================================================================
+
+2.1 Migracion (escrita a mano, como todas)
+    prisma/migrations/20261023120000_receipt_moderation/migration.sql
+
+        CREATE TYPE "ReceiptModerationStatus" AS ENUM
+          ('PENDING','OK','FLAGGED','SKIPPED');
+
+        ALTER TABLE "ReservationReceipt"
+          ADD COLUMN "moderationStatus" "ReceiptModerationStatus"
+            NOT NULL DEFAULT 'PENDING',
+          ADD COLUMN "moderationLabels" JSONB,
+          ADD COLUMN "moderationNote" TEXT,
+          ADD COLUMN "moderatedAt" TIMESTAMP(3);
+
+    Recordar: `prisma migrate dev` NO funciona en este entorno (la migracion
+    20261016120000_enable_rls rompe la shadow DB). Escribir el SQL a mano y
+    aplicar con `prisma migrate deploy`. Despues `prisma generate`.
+    Actualizar el conteo de modelos/enums/migraciones en AGENTS.md §5.
+
+2.2 Serializer
+    serializeReservation() y getReservationReceipt() incluyen
+    moderationStatus + moderationNote. Actualizar frontend/src/api/types.ts
+    (ReservationReceipt / ReservationReceiptDetail).
+
+2.3 Endpoint de revision manual (opcional pero recomendado)
+    POST /api/reservations/:id/receipt/moderate   (requireAuth + tenant scope)
+    Re-corre la moderacion. Ojo: tests/openapi.test.ts exige documentar toda
+    operacion nueva en src/docs/openapi.ts, si no el test de cobertura falla.
+
+2.4 UI (frontend/src/components/ReservationDetail.tsx)
+    - OK        -> como hoy (preview inline).
+    - PENDING   -> preview tapado: "Comprobante sin verificar por el filtro
+                   automatico" + boton "Ver igualmente".
+    - FLAGGED   -> banner de error (no rojo de alarma, si de advertencia):
+                   "El comprobante no paso la verificacion automatica
+                   (<reason>)" + "Ver igualmente" + "Pedir otro comprobante"
+                   (rechazar).
+    Regla: NUNCA renderizar el <img> automaticamente si no es OK. La accion de
+    revelar tiene que ser explicita.
+    CSS: reusar .receipt-section / .receipt-section--pending de index.css.
+
+
+===============================================================================
+TESTS
+===============================================================================
+Seguir la regla del proyecto: solo funciones puras, node:test, sin DB.
+
+  backend/tests/file-signature.test.ts
+      sniffMimeType: JPEG / PNG / WEBP / PDF / HTML disfrazado / bytes
+      truncados / archivo vacio. Que la firma declarada != sniffada falle.
+
+  backend/tests/receipt-moderation.test.ts
+      buildModerationPrompt, parseModerationResponse:
+      JSON valido, fences de markdown, JSON embebido en texto, SAFETY,
+      accion invalida, respuesta truncada -> siempre un resultado usable,
+      nunca excepcion.
+
+NO commitear imagenes NSFW reales como fixture. Para el caso FLAGGED, testear
+el parser con un JSON mockeado (que es donde esta la logica) y, en el e2e
+manual, usar una imagen sintetica de un solo color para el camino OK.
+
+E2E manual: extender backend/e2e-booking.mjs con un paso que verifique que un
+archivo con magic bytes invalidos (texto plano renombrado a .png) devuelve 400
+y que el objeto se borro de Storage. Ese caso no necesita key de Gemini.
+
+
+===============================================================================
+FASE 2 - ALTERNATIVA: WORKER CON NSFWJS (solo si NO se quiere ningun tercero)
+===============================================================================
+Elegir esta via UNICAMENTE si la PII es bloqueante y no se acepta Gemini ni
+Rekognition. Nada sale de la infra propia.
+
+Por que NO adentro de la Lambda (medido el 2026-10-22):
+  - nsfwjs@4.4.0 declara engines.node = "22.13.0" (PIN EXACTO, no rango) y la
+    imagen es node:22-slim, que flota -> el install se rompe o avisa solo.
+  - Pesa 42 MB desempaquetado (bundlea los 3 modelos).
+  - nsfwjs no trae dependencias: hay que aportar tensorflow.
+      @tensorflow/tfjs (puro JS): 147 MB y NO decodifica imagenes en Node
+        (no hay canvas) -> habria que sumar sharp/canvas.
+      @tensorflow/tfjs-node: su install DESCARGA libtensorflow (~170 MB)
+        desde Google durante `pnpm install --prod`.
+  - El Dockerfile tiene un comentario explicito de que se bajo la imagen de
+    607 MB. Esto la vuelve a inflar ~200-400 MB.
+  - Cold start: +1,5 - 3 s la primera vez de cada contenedor.
+  - NO lee PDFs (formato soportado hoy). Renderizar la pagina 1 necesita
+    canvas + libcairo2/libpango en el slim.
+  - NO distingue "esto no es un comprobante": solo devuelve
+    Neutral / Drawing / Sexy / Porn / Hentai. Un meme puntua Neutral y pasa.
+    Ese es justo el caso mas frecuente.
+
+Diseno correcto si se elige esta via
+------------------------------------
+  submitBooking -> moderationStatus = PENDING (no bloquea nada, acepta siempre)
+
+  worker aparte (cron / el VPS donde ya corre n8n / docker compose):
+    - Prisma: ReservationReceipt WHERE moderationStatus = PENDING
+    - downloadReceipt() desde Supabase
+    - nsfwjs mobilenet_v2 -> Porn>0.6 || Hentai>0.6 || Sexy>0.75
+    - PATCH moderationStatus = OK | FLAGGED   (+ PDF = SKIPPED)
+    - si FLAGGED -> aviso por WhatsApp/Telegram al dueño
+
+  UI: igual que 2.4 (preview tapado hasta que haya veredicto).
+
+  Costo real: VPS ~US$ 5/mes = US$ 60/anio (o 0 marginal si el VPS del n8n ya
+  existe). Comparar con el costo de Gemini, que es ~US$ 1/anio: el "gratis" es
+  mas caro salvo que el VPS ya este pagado.
+
+  Costo de mantenimiento: un servicio mas que puede romperse en silencio ->
+  hace falta un sweeper de PENDING viejos y alertas.
+
+
+===============================================================================
+OPCION n8n (para lo que SI sirve)
+===============================================================================
+n8n NO es el lugar del filtro (no puede bloquear el submit: cuando llega el
+evento la reserva y el archivo ya existen), pero SI es un buen lugar para:
+
+  Database Webhook de Supabase (INSERT en ReservationReceipt)
+    -> n8n -> Gemini / Google Vision
+    -> PATCH moderationStatus por REST
+    -> si FLAGGED: WhatsApp/Telegram al dueño
+
+  Pro: no se deploya codigo, logs y reintentos visuales, iterar sin release.
+  Contra: segunda fuente de verdad; si n8n esta caido, el estado nunca se
+  actualiza (hace falta sweeper); hay que darle la service_role key (blast
+  radius grande); queda fuera del repo, sin cobertura de openapi.test.ts ni
+  del e2e; suma latencia (segundos-minutos) -> la recepcion puede ver el
+  archivo antes de que se modere.
+
+  Veredicto: usar n8n para AVISAR (el aviso al dueño es donde brilla), no
+  para el gate.
+
+
+===============================================================================
+COSTOS (verificados el 2026-10-22 en ai.google.dev/gemini-api/docs/pricing)
+===============================================================================
+Tokenizacion:
+  - Imagen <= 384px en ambas dimensiones ...... 258 tokens
+  - Imagen mas grande ......................... tiles 768x768 x 258 c/u
+  - Foto tipica de celular (1080x1920) ........ ~1.548 tokens (6 tiles)
+  - PDF ....................................... 258 tokens POR PAGINA
+                                                (hasta 50 MB / 1000 paginas)
+
+Precios tier pago (por 1M tokens):
+  gemini-3.5-flash-lite    entrada $0,30 (texto/imagen)   salida $2,50
+  gemini-3-flash-preview   entrada $0,50                  salida $3,00
+
+Costo por comprobante:
+  Foto  ~US$ 0,0006     PDF 1 pagina  ~US$ 0,0003
+  1.000 comprobantes  ~US$ 0,60
+  200 reservas/mes x 60% con comprobante (1.440/anio)  ~US$ 1 POR ANIO
+
+El caso NSFW cuesta practicamente lo mismo: la entrada se cobra igual (el
+modelo ya leyo la imagen), solo se ahorra la salida si safety la corta.
+
+Rebajas posibles (ninguna necesaria a este volumen):
+  - Batch API: 50% off, pero asincronico -> incompatible con el gate.
+  - Downscale a <= 768px de lado mayor: 1 tile (258 tokens) en vez de 1548.
+    Requiere sharp (~30 MB) -> no vale la pena por US$ 1/anio.
+  - Fase 0 primero: los archivos que no son imagen/PDF reales no llegan a la
+    API, asi que no se pagan.
+
+
+===============================================================================
+ORDEN DE IMPLEMENTACION SUGERIDO
+===============================================================================
+  1. Fase 0 completa (0.1 a 0.4) + tests de fileSignature + paso del e2e.
+     -> Esto ya se puede hacer sin decidir nada de IA. ~medio dia.
+  2. Verificar 1.1 (id del modelo, billing, politica de PII). ~15 min.
+  3. Migracion 2.1 + serializer + types. 
+  4. receipt.moderation.ts + tests puros.
+  5. Enganche sincrono fail-open en submitBooking.
+  6. UI 2.4 (preview tapado + revelar).
+  7. Endpoint 2.3 + docs/openapi.ts (si no, rompe openapi.test.ts).
+  8. AGENTS.md: §5 (enum/campos/modelos), §6 (modulo), §9 (PII y billing),
+     §10 (gotcha nuevo: el mime es declarado, no sniffado), §11 (tests).
+  9. `pnpm typecheck && pnpm test && pnpm build` + e2e contra :3100.
+
+
+===============================================================================
+DEFINICION DE "TERMINADO"
+===============================================================================
+  [ ] Un archivo con magic bytes invalidos se rechaza con 400 en español y el
+      objeto se borra de Storage.
+  [ ] El link de la recepcion fuerza descarga (no renderiza en supabase.co).
+  [ ] Un NSFW mockeado (parser) da FLAGGED; el submit real devuelve 400 y no
+      crea reserva.
+  [ ] Sin GEMINI_API_KEY (o con la API caida) la reserva SE CREA igual y el
+      comprobante queda PENDING. Nunca se bloquea un huesped legitimo.
+  [ ] El preview no se renderiza solo en PENDING ni en FLAGGED.
+  [ ] tests/openapi.test.ts verde; 0 errores de oxlint; typecheck limpio.
+
+
+===============================================================================
+DECISIONES REGISTRADAS
+===============================================================================
+  2026-10-22  Se decide NO implementar el filtro por ahora. Este documento
+              queda como backlog. La Fase 0 (magic bytes + descarga forzada)
+              queda como la proxima accion natural cuando se retome, porque
+              no depende de ninguna decision de IA ni de costos.
+
+  Descartado explicitamente: nsfwjs DENTRO de la Lambda (peso, pin exacto de
+  Node, falta de soporte de PDF y de deteccion de "no es un comprobante").
+
+  Pendiente de decidir al retomar: Gemini pago (recomendado: cubre PDFs y
+  deteccion de comprobante, ~US$ 1/anio, y el tier pago es lo que garantiza
+  que los datos del huesped no se usan para entrenar) vs worker propio con
+  nsfwjs (cero terceros, cubre menos).
+===============================================================================

@@ -1,0 +1,43 @@
+# PLAN — Pagos online con MercadoPago (Checkout Pro + OAuth por hotel)
+
+## Objetivo
+Que la recepción genere un link de pago por reserva (MercadoPago Argentina), el huésped pague, y el webhook confirme el pago real: la reserva pasa de `PENDING` → `RESERVED`, se registra el pago y la UI muestra el estado al toque. Cada hotel conecta su propia cuenta MP (OAuth). Reembolsos: manuales.
+
+## Flujo
+1. Admin conecta MercadoPago del hotel: **Pagos** → *Conectar* (abre popup de OAuth con `scope=offline_access`, estado firmado `{companyId, returnTo}`).
+2. Callback público `GET /api/mp/oauth/callback` canjea el `code`, guarda tokens **cifrados AES-256-GCM** en `CompanyMpAccount` y redirige a `/settings?mp=connected`.
+3. Reserva con checkbox **"Pago online"**: el backend crea la order de pago (**Orders API** Checkout Pro, link en `mpCheckoutUrl` = `checkout_url`, `external_reference = companyId:code`, notificaciones vía `config.online.callback_url` con `?companyId=`), crea la reserva en `PENDING`.
+4. Recepción copia el link (o abierto espontáneo) al huésped.
+5. Webhook público `POST /api/mp/webhook` → valida firma (opcional), consulta `GET /v1/payments/:id` con el token del vendedor (no confía en el body), verifica `approved` + `external_reference`, registra `Payment MERCADOPAGO` (idempotente por `reference` = id de MP, índice único en DB) y pasa la reserva a `RESERVED`.
+6. Frontend en `PENDING` hace poll adaptativo **5s (primeros 30s) → 15s**, + refetch en `visibilitychange`; al confirmarse → toast "Pago recibido" y recalcula saldo.
+
+## Estado actual (backend — HECHO, typecheck y build OK)
+- Migración `20260924200001_payment_reference_unique` aplicada; `prisma generate` OK.
+- Module `src/modules/mercadopago/`: `mp.crypto` (AES-256-GCM), `mp.oauth` (auth-url / canje / refresh / connection), `mp.checkout` (order + getPayment + rotación de token a 170 días), `mp.webhook` (firma + verificación contra API), `mp.controller`, `mp.routes`, `mp.schema`.
+- `app.ts` monta `/api/mp` (callback y webhook públicos).
+- Reservas: `generatePaymentLink` en schema; creación PENDING + orden con datos del huésped (email/nombre + check-in) + campos `mpOrderId/mpCheckoutUrl` (Orders API, `checkout_url`); conflictos de habitación incluyen `PENDING`; `active` incluye `PENDING`; `refundEligible` solo si hay monto pagado; `serializeReservation` expone `mpCheckoutUrl`; ruta `POST /api/reservations/:id/mp/order`.
+- `.env`/`.env.production` preparados: falta que el usuario cargue `MP_APP_ID` y `MP_CLIENT_SECRET` (su app en MercadoPago); `MP_WEBHOOK_SECRET` opcional; `MP_TOKEN_ENCRYPTION_KEY` ya generada.
+
+## Trabajo restante
+### A. Frontend — integración
+1. **`api/types.ts`**: `ReservationStatus` += `PENDING`; `PaymentMethod` += `MERCADOPAGO`; `Reservation` += `mpCheckoutUrl?`; nuevo tipo `MpConnection`.
+2. **`lib/format.ts`**: `RESERVATION_STATUS` += "Pago pendiente"; `PAYMENT_METHODS` += "MercadoPago".
+3. **`components/Badge.tsx`**: variante `PENDING`.
+4. **Nueva `pages/SettingsPage.tsx`** (solo admin): estado conexión (GET `/api/mp/connection`), botón *Conectar* (POST `/api/mp/auth-url` con `returnTo = origin`, `window.open`), *Desconectar* (DELETE), link a MercadoPago. Ruta `/settings` en `App.tsx` + item de nav "Pagos" en `Layout.tsx` (admin).
+5. **`components/ReservationForm.tsx`**: checkbox "Cobrar con MercadoPago" → envía `generatePaymentLink: true`; si falla (hotel no conectado) mostramos el error del backend en el modal.
+6. **`components/ReservationDetail.tsx`**: badge `PENDING`; sección link (copiar / abrir / regenerar); si `PENDING`: poll adaptativo 5s→15s con `GET /api/reservations/:id`, refetch en `visibilitychange`, toast "Pago recibido" al pasar a `RESERVED`, botón cancelar habilitado; ocultar editar/check-in mientras `PENDING`.
+7. **`pages/ReservationsPage.tsx`**: agregar `PENDING` al badge/filtros y al conteo activo.
+
+### B. Verificación final
+- `pnpm.cmd typecheck` (backend) + frontend `npm run build` y `npm run lint` (oxlint).
+- Smoke test manual: conexión OAuth sandbox, crear reserva con link, pago con tarjeta de prueba, verificar webhook → `PENDING` → `RESERVED` + pago registrado (ídem ante webhook duplicado).
+- (Opcional) extender `e2e-multitenant.mjs` con el flujo MP.
+
+### C. Deploy / notas
+- Informar a MP el webhook y redirect (o llenar via dashboard): `MP_REDIRECT_URI`/`MP_NOTIFICATION_URL` ya apuntan a la Lambda en prod.
+- `MP_WEBHOOK_SECRET` en MP (Tus integraciones → Webhooks) para firmar IPN; sin él, la validación queda por consulta a la API.
+- Refund de pagos MP: manual desde el panel de MercadoPago (fuera de alcance).
+
+## Archivos clave
+- Backend: `src/modules/mercadopago/*`, `app.ts`, `reservations.{schema,service,controller,routes}.ts`, `prisma/schema.prisma`, `.env*`, `config/env.ts`.
+- Frontend: `api/types.ts`, `lib/format.ts`, `components/{Badge,ReservationDetail,ReservationForm,Layout}.tsx`, `pages/{ReservationsPage,SettingsPage}.tsx`, `App.tsx`.

@@ -1,20 +1,10 @@
 import { useState } from 'react';
-import type { FormEvent } from 'react';
 import { IconBuildingSkyscraper, IconCheck } from '@tabler/icons-react';
 import { useAuth } from '../auth/AuthContext';
-import { api } from '../api/client';
 import { useApi } from '../api/useApi';
 import type { Company } from '../api/types';
-import { Modal } from '../components/Modal';
 import { ErrorBanner } from '../components/Feedback';
 import { ContentSkeleton } from '../components/Skeleton';
-import { useApiError } from '../components/pagination';
-
-interface CompanyForm {
-  name: string;
-}
-
-const EMPTY_FORM: CompanyForm = { name: '' };
 
 const ROLE_LABEL: Record<string, string> = {
   OWNER: 'Propietario',
@@ -27,10 +17,6 @@ export function ProfilePage() {
   const { data, loading, error, reload } = useApi<{ data: Company[] }>('/companies/owned');
   const [busyId, setBusyId] = useState<number | null>(null);
   const [switchError, setSwitchError] = useState<string | null>(null);
-  const [open, setOpen] = useState(false);
-  const [form, setForm] = useState<CompanyForm>(EMPTY_FORM);
-  const [saving, setSaving] = useState(false);
-  const { error: apiError, handleError, clearError } = useApiError();
 
   const items = data?.data ?? [];
   const isOwner = user?.role === 'OWNER';
@@ -44,29 +30,6 @@ export function ProfilePage() {
       setSwitchError((err as Error).message);
     } finally {
       setBusyId(null);
-    }
-  }
-
-  function openCreate() {
-    setForm(EMPTY_FORM);
-    clearError();
-    setOpen(true);
-  }
-
-  async function handleSave(e: FormEvent) {
-    e.preventDefault();
-    setSaving(true);
-    try {
-      await api('/companies', {
-        method: 'POST',
-        body: { name: form.name.trim() },
-      });
-      setOpen(false);
-      reload();
-    } catch (err) {
-      handleError(err);
-    } finally {
-      setSaving(false);
     }
   }
 
@@ -109,10 +72,8 @@ export function ProfilePage() {
               <h2 className="h5 mb-1">Mis hoteles</h2>
               <p className="text-secondary mb-0">{items.length} hoteles que creaste</p>
             </div>
-            <button type="button" className="btn btn-primary" onClick={openCreate}>
-              + Nuevo hotel
-            </button>
           </div>
+          <p className="text-secondary small">La creación de hoteles adicionales está pausada. El plan LAIXIA Multihotel estará disponible próximamente.</p>
 
           {switchError && <ErrorBanner message={switchError} onDismiss={() => setSwitchError(null)} />}
 
@@ -168,41 +129,6 @@ export function ProfilePage() {
         </div>
       )}
 
-      <Modal
-        open={open}
-        title="Nuevo hotel"
-        onClose={() => {
-          setOpen(false);
-          clearError();
-        }}
-        error={apiError}
-        onDismissError={clearError}
-      >
-        <form onSubmit={handleSave}>
-          <div className="mb-3">
-            <label className="form-label" htmlFor="company-name">
-              Nombre del hotel *
-            </label>
-            <input
-              id="company-name"
-              className="form-control"
-              value={form.name}
-              onChange={(e) => setForm({ ...form, name: e.target.value })}
-              required
-              autoFocus
-            />
-          </div>
-          <hr />
-          <div className="modal-actions">
-            <button type="button" className="btn btn-outline-secondary" onClick={() => setOpen(false)}>
-              Cancelar
-            </button>
-            <button type="submit" className="btn btn-primary" disabled={saving}>
-              {saving ? 'Creando…' : 'Crear hotel'}
-            </button>
-          </div>
-        </form>
-      </Modal>
     </div>
   );
 }
