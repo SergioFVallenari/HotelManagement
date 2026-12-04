@@ -50,5 +50,45 @@ test('una respuesta exitosa ilegible o un error temporal requiere conciliación'
     (async () => new Response('no es json', { status: 200 })) as typeof fetch,
     (async () => new Response('', { status: 503 })) as typeof fetch,
     (async () => new Response('', { status: 409 })) as typeof fetch,
+    (async () => new Response('', { status: 408 })) as typeof fetch,
+    (async () => new Response('', { status: 429 })) as typeof fetch,
+    (async () => new Response('', { status: 500 })) as typeof fetch,
   ]) await assert.rejects(createMercadoPagoPendingSubscription(input, { enabled: true, environment: 'testing', accessToken: 'token', transport }), BillingProviderOutcomeUnknown);
+});
+
+test('clasifica el rechazo del proveedor sin devolver el cuerpo ni datos del comprador', async () => {
+  for (const [message, reason] of [
+    ['payer_email is invalid: privado@example.test', 'PAYER_EMAIL'],
+    ['payer and collector must not be the same user', 'SAME_ACCOUNT'],
+    ['Both payer and collector must be real or test users', 'MIXED_ACCOUNTS'],
+    ['Invalid back_url: https://privado.example.test', 'RETURN_URL'],
+    ['Invalid transaction_amount', 'AMOUNT'],
+    ['Unsupported currency_id', 'CURRENCY'],
+    ['Invalid access token: token-privado', 'CREDENTIALS'],
+    ['detalle desconocido: privado@example.test token-privado', 'REQUEST'],
+  ] as const) {
+    const transport: typeof fetch = async () => new Response(JSON.stringify({ message }), { status: 400 });
+    await assert.rejects(createMercadoPagoPendingSubscription(input, { enabled: true, environment: 'testing', accessToken: 'token-privado', transport }), (err: unknown) => {
+      assert.ok(err instanceof BillingProviderRejected);
+      assert.equal(err.reason, reason);
+      assert.equal(err.status, 400);
+      assert.ok(!JSON.stringify(err).includes('privado'));
+      assert.ok(!err.message.includes('privado'));
+      return true;
+    });
+  }
+});
+
+test('un rechazo definitivo con JSON ilegible sigue siendo rechazo, no un resultado incierto', async () => {
+  const transport: typeof fetch = async () => new Response('respuesta ilegible', { status: 400 });
+  await assert.rejects(createMercadoPagoPendingSubscription(input, { enabled: true, environment: 'testing', accessToken: 'token', transport }), (err: unknown) => err instanceof BillingProviderRejected && err.reason === 'REQUEST');
+});
+
+test('los errores de autenticación y las causas anidadas producen diagnósticos seguros', async () => {
+  for (const status of [401, 403]) {
+    const transport: typeof fetch = async () => new Response('', { status });
+    await assert.rejects(createMercadoPagoPendingSubscription(input, { enabled: true, environment: 'testing', accessToken: 'token', transport }), (err: unknown) => err instanceof BillingProviderRejected && err.reason === 'CREDENTIALS');
+  }
+  const transport: typeof fetch = async () => new Response(JSON.stringify({ message: 'Invalid request', cause: [{ description: 'payer_email must be valid' }] }), { status: 400 });
+  await assert.rejects(createMercadoPagoPendingSubscription(input, { enabled: true, environment: 'testing', accessToken: 'token', transport }), (err: unknown) => err instanceof BillingProviderRejected && err.reason === 'PAYER_EMAIL');
 });
