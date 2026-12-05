@@ -4,7 +4,7 @@ import { useParams } from 'react-router-dom';
 import { ApiError, api, buildQuery } from '../api/client';
 import type { PublicAvailability, PublicBookingPageConfig, PublicCalendarRoom } from '../api/types';
 import { ErrorBanner } from '../components/Feedback';
-import { ContentSkeleton } from '../components/Skeleton';
+import { ContentSkeleton, Skeleton } from '../components/Skeleton';
 import { money } from '../lib/format';
 import { formatAvailabilityDate } from '../lib/availabilityCalendar';
 import { bookingThemeFromConfig, bookingThemeStyle } from '../lib/bookingTheme';
@@ -106,12 +106,25 @@ export function PublicAvailabilityPage() {
   const quote = result;
   const contact = quote?.hotel.whatsapp || quote?.hotel.phone;
   const contactDigits = contact?.replace(/\D/g, '');
-  const whatsappMessage = quote ? buildAvailabilityMessage(quote, roomTypes.length) : '';
-  const theme = bookingThemeFromConfig({ bookingTheme: pageConfig?.hotel.bookingTheme ?? result?.hotel.bookingTheme });
+  const whatsappMessage = quote ? buildAvailabilityMessage(quote) : '';
+  const theme = bookingThemeFromConfig({ bookingTheme: loadedConfigSlug === bookingSlug ? pageConfig?.hotel.bookingTheme ?? result?.hotel.bookingTheme : undefined });
   const themeStyle = bookingThemeStyle(theme);
 
   if (loadedConfigSlug !== bookingSlug) {
-    return <div className="login-screen"><div className="login-card"><ContentSkeleton variant="page" /></div></div>;
+    return <div className="availability-screen public-booking-theme" style={themeStyle}>
+      <header className="availability-header" role="status" aria-label="Cargando alojamiento">
+        <Skeleton className="availability-brand-icon" />
+        <div className="availability-loading-brand"><Skeleton /><Skeleton /></div>
+      </header>
+      <main className="booking-card availability-card" role="status" aria-label="Cargando disponibilidad">
+        <span className="visually-hidden">Cargando disponibilidad</span>
+        <div className="availability-heading availability-loading-heading"><Skeleton /><Skeleton /><Skeleton /></div>
+        <div className="availability-steps availability-loading-steps" aria-hidden="true">
+          {Array.from({ length: 3 }, (_, index) => <Skeleton key={index} />)}
+        </div>
+        <div className="availability-loading-calendar"><ContentSkeleton variant="calendar" /></div>
+      </main>
+    </div>;
   }
 
   if (!pageConfig) {
