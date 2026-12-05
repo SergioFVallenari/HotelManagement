@@ -7,12 +7,22 @@ import { ErrorBanner } from '../components/Feedback';
 import { ContentSkeleton, Skeleton } from '../components/Skeleton';
 import { money } from '../lib/format';
 import { formatAvailabilityDate } from '../lib/availabilityCalendar';
-import { bookingThemeFromConfig, bookingThemeStyle } from '../lib/bookingTheme';
+import { bookingThemeFromConfig, bookingThemeStyle, cacheBookingTheme, readCachedBookingTheme, type BookingTheme } from '../lib/bookingTheme';
 import { buildAvailabilityMessage } from '../lib/availabilityShare';
 import { serviceQuantityLabel, serviceRateLabel } from '../lib/services';
 import { PublicAvailabilityCalendar } from '../components/PublicAvailabilityCalendar';
 
 const BOOKING_SLUG = import.meta.env.VITE_PUBLIC_BOOKING_SLUG;
+const NEUTRAL_LOADING_THEME: BookingTheme = {
+  primary: '#8C929E',
+  secondary: '#8C929E',
+  accent: '#8C929E',
+  text: '#F4F4F4',
+  background: '#353535',
+  backgroundTop: '#3B4050',
+  headerSurface: '#111111',
+  surface: '#111111',
+};
 
 export function PublicAvailabilityPage() {
   const { slug: routeSlug } = useParams<{ slug: string }>();
@@ -43,6 +53,7 @@ export function PublicAvailabilityPage() {
     api<{ data: PublicBookingPageConfig }>(`/public/availability/${encodeURIComponent(bookingSlug)}/config`, { signal: controller.signal })
       .then((response) => {
         if (!controller.signal.aborted) {
+          cacheBookingTheme(bookingSlug, bookingThemeFromConfig({ bookingTheme: response.data.hotel.bookingTheme }));
           setPageConfig(response.data);
           setPersons((current) => Math.max(1, Math.min(current, response.data.hotel.maxAvailabilityPersons)));
           setRoomTypeId('');
@@ -107,7 +118,9 @@ export function PublicAvailabilityPage() {
   const contact = quote?.hotel.whatsapp || quote?.hotel.phone;
   const contactDigits = contact?.replace(/\D/g, '');
   const whatsappMessage = quote ? buildAvailabilityMessage(quote) : '';
-  const theme = bookingThemeFromConfig({ bookingTheme: loadedConfigSlug === bookingSlug ? pageConfig?.hotel.bookingTheme ?? result?.hotel.bookingTheme : undefined });
+  const theme = loadedConfigSlug === bookingSlug
+    ? bookingThemeFromConfig({ bookingTheme: pageConfig?.hotel.bookingTheme ?? result?.hotel.bookingTheme })
+    : readCachedBookingTheme(bookingSlug) ?? NEUTRAL_LOADING_THEME;
   const themeStyle = bookingThemeStyle(theme);
 
   if (loadedConfigSlug !== bookingSlug) {

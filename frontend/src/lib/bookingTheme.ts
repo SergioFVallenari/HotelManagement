@@ -22,6 +22,30 @@ export const DEFAULT_BOOKING_THEME: BookingTheme = {
   headerSurface: '#141929',
 };
 
+const themeCacheKey = (slug: string) => `public-booking-theme:${slug}`;
+
+export function readCachedBookingTheme(slug: string, storage?: Pick<Storage, 'getItem'>): BookingTheme | null {
+  try {
+    const saved = (storage ?? window.localStorage).getItem(themeCacheKey(slug));
+    if (!saved) return null;
+    const candidate: unknown = JSON.parse(saved);
+    if (!candidate || typeof candidate !== 'object') return null;
+    const colors = candidate as Record<string, unknown>;
+    if (!Object.keys(DEFAULT_BOOKING_THEME).every((key) => typeof colors[key] === 'string' && /^#[0-9a-f]{6}$/i.test(colors[key]))) return null;
+    return bookingThemeFromConfig({ bookingTheme: candidate });
+  } catch {
+    return null;
+  }
+}
+
+export function cacheBookingTheme(slug: string, theme: BookingTheme, storage?: Pick<Storage, 'setItem'>): void {
+  try {
+    (storage ?? window.localStorage).setItem(themeCacheKey(slug), JSON.stringify(theme));
+  } catch {
+    return;
+  }
+}
+
 export const BOOKING_THEME_FIELDS: Array<{ key: keyof BookingTheme; label: string; usage: string }> = [
   { key: 'primary', label: 'Color principal', usage: 'Botones y acciones principales' },
   { key: 'secondary', label: 'Color secundario', usage: 'Bordes, detalles e iconos' },
