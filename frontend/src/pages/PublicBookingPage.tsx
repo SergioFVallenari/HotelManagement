@@ -22,7 +22,7 @@ const dateLong = (iso: string): string => {
 const fileSize = (bytes: number): string =>
   bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 
-type Step = 'form' | 'uploading' | 'sending' | 'done';
+type Step = 'form' | 'preparing' | 'uploading' | 'sending' | 'done';
 
 function DemoNotice() {
   if (!DEMO_MODE) return null;
@@ -108,7 +108,7 @@ export function PublicBookingPage() {
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    if (!quote) return;
+    if (!quote || step !== 'form') return;
     setError(null);
 
     const contactResult = publicBookingContactSchema.safeParse(form);
@@ -126,7 +126,7 @@ export function PublicBookingPage() {
     let uploadedPath: string | null = DEMO_MODE && demoReceipt ? 'demo-comprobante' : null;
     try {
       if (!DEMO_MODE && receipt) {
-        setStep('uploading');
+        setStep('preparing');
         const signed = await api<{ data: ReceiptUploadUrl }>(
           `/public/booking/${encodeURIComponent(token)}/receipt`,
           {
@@ -135,6 +135,7 @@ export function PublicBookingPage() {
             timeoutMs: 20000,
           },
         );
+        setStep('uploading');
         const upload = await fetch(signed.data.signedUrl, {
           method: 'PUT',
           headers: { 'Content-Type': receipt.type },
@@ -197,7 +198,10 @@ export function PublicBookingPage() {
   const contact = hotelContact(quote.hotel);
   const themeStyle = bookingThemeStyle(bookingThemeFromConfig({ bookingTheme: quote.hotel.bookingTheme }));
   const needsReceipt = quote.totals.deposit > 0;
-  const busy = step === 'uploading' || step === 'sending';
+  const busy = step === 'preparing' || step === 'uploading' || step === 'sending';
+  const submitStatus = step === 'preparing' ? 'Preparando la carga del comprobante…'
+    : step === 'uploading' ? 'Subiendo el comprobante…'
+    : step === 'sending' ? needsReceipt ? 'Enviando la reserva con el comprobante…' : 'Enviando la reserva…' : '';
 
   if (step === 'done' && result) {
     const doneContact = hotelContact(result.hotel);
@@ -471,9 +475,11 @@ export function PublicBookingPage() {
                 </div>
               )}
 
-              <button type="submit" className="btn btn-primary w-100 mt-4" disabled={busy}>
-                {step === 'uploading' ? 'Subiendo comprobante…' : step === 'sending' ? 'Enviando…' : 'Enviar reserva'}
+              <button type="submit" className="btn btn-primary w-100 mt-4 d-inline-flex align-items-center justify-content-center gap-2" disabled={busy}>
+                {busy && <span className="spinner-border spinner-border-sm" aria-hidden="true" />}
+                {busy ? 'Procesando reserva…' : 'Enviar reserva'}
               </button>
+              <div role="status" aria-live="polite" className={busy ? 'text-center small mt-2' : ''}>{submitStatus}</div>
               <p className="text-secondary small text-center mt-2 mb-0">
                 Al enviar, la recepción verifica el anticipo y confirma la reserva.
               </p>
