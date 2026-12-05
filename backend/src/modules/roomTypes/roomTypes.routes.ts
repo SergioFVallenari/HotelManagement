@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { requireAuth, requireAdmin, requireOwnerOrAdmin } from '../../middleware/auth.js';
+import { requireAuth, requireOwnerOrAdmin } from '../../middleware/auth.js';
 import {
   createRoomType,
   deleteRoomType,
@@ -15,7 +15,7 @@ router.use(requireAuth);
 router.get('/', listRoomTypes);
 router.get('/:id', getRoomType);
 router.post('/', requireOwnerOrAdmin, createRoomType);
-router.put('/:id', requireAdmin, updateRoomType);
-router.delete('/:id', requireAdmin, deleteRoomType);
+router.put('/:id', requireOwnerOrAdmin, updateRoomType);
+router.delete('/:id', requireOwnerOrAdmin, deleteRoomType);
 
 export default router;
